@@ -1,0 +1,23 @@
+// Page Object Model - Export all page objects
+export { BasePage } from './BasePage';
+export { LoginPage } from './LoginPage';
+export { DashboardPage } from './DashboardPage';
+export { PatientIntakePage } from './PatientIntakePage';
+export { InboxPage } from './InboxPage';
+export { AiCockpitPage } from './AiCockpitPage';
+export { MorningHuddlePage } from './MorningHuddlePage';
+export { SmartSchedulingPage } from './SmartSchedulingPage';
+export { PatientsNowPage } from './PatientsNowPage';
+export { TreatmentPlansPage } from './TreatmentPlansPage';
+export { InsuranceVerificationPage } from './InsuranceVerificationPage';
+export { ClaimsPage } from './ClaimsPage';
+export { PaymentsPage } from './PaymentsPage';
+export { FeeOptimizationPage } from './FeeOptimizationPage';
+export { AiClinicalScribePage } from './AiClinicalScribePage';
+export { VoiceAgentPage } from './VoiceAgentPage';
+export { ReputationManagementPage } from './ReputationManagementPage';
+export { AgentManagementPage } from './AgentManagementPage';
+export { GrowthConsolePage } from './GrowthConsolePage';
+export { RoiReportPage } from './RoiReportPage';
+export { WebsiteBuilderPage } from './WebsiteBuilderPage';
+export { SettingsPage } from './SettingsPage';

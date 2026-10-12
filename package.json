@@ -1,0 +1,37 @@
+{
+  "name": "sdp-playwright-automation",
+  "version": "1.0.0",
+  "description": "Playwright MCP automation tests for SDP website",
+  "scripts": {
+    "test": "npx playwright test",
+    "test:headed": "npx playwright test --headed",
+    "test:ui": "npx playwright test --ui",
+    "test:debug": "npx playwright test --debug",
+    "test:sdp": "npx playwright test tests/sdp/",
+    "test:chromium": "npx playwright test tests/sdp/ --project=chromium --workers=1",
+    "test:firefox": "npx playwright test tests/sdp/ --project=firefox --workers=1",
+    "test:webkit": "npx playwright test tests/sdp/ --project=webkit --workers=1",
+    "test:lockout": "powershell -NoProfile -Command \"$env:RUN_LOCKOUT_TEST=1; npx playwright test tests/sdp/login-lockout.spec.ts --project=chromium --workers=1 --reporter=list\"",
+    "report": "npx playwright show-report",
+    "docs": "node scripts/gen-test-docs.mjs",
+    "send-report": "node scripts/send-report.mjs",
+    "regression": "npx playwright test tests/sdp --project=chromium --workers=1 --grep-invert \"Account Lockout\"",
+    "regression:email": "npm run regression; node scripts/send-report.mjs",
+    "codegen": "npx playwright codegen"
+  },
+  "keywords": [
+    "playwright",
+    "automation",
+    "sdp",
+    "testing",
+    "mcp"
+  ],
+  "author": "SDP QA Team",
+  "license": "ISC",
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "archiver": "^7.0.1",
+    "dotenv": "^16.4.7",
+    "nodemailer": "^10.1.0"
+  }
+}

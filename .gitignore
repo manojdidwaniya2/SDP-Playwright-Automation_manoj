@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Environment files with secrets
+config/.env
+
+# Test artifacts
+test-results/
+reports/
+playwright-report/
+.playwright-mcp/
+
+# Build output
+dist/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Playwright state
+storageState.json
+
+# Generated report archive
+reports/html-report.zip
