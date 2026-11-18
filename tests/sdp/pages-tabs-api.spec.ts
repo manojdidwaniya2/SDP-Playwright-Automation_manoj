@@ -1,0 +1,151 @@
+import { test, expect, Page, Locator } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { LoginPage } from '../../pages/LoginPage';
+import { DashboardPage } from '../../pages/DashboardPage';
+import { AiCockpitPage } from '../../pages/AiCockpitPage';
+import { PAGE_TABS, TabDef } from '../../pages/pageTabs';
+import { ApiMonitor } from '../../utils/apiMonitor';
+
+/**
+ * SDP Smoke — every page, every tab, every API (sdp.sikkasoft.com)
+ * ============================================================================
+ * For each post-login page this test:
+ *   1. logs in and opens the page (must not bounce to /login)
+ *   2. clicks through every tab / view toggle listed in pages/pageTabs.ts
+ *   3. records every SDP API call made along the way and fails if any returned
+ *      HTTP >= 400 or failed outright
+ *
+ * A tab that is no longer on the page is reported as MISSING, which catches UI
+ * redesigns. An API inventory per page (endpoint, status, slowest ms) is written
+ * to reports/api/<page>.json for the run report.
+ *
+ * SAFETY: read-only. Only view switches are clicked (see pages/pageTabs.ts for
+ * what is deliberately left alone). Nothing is sent, saved, run or exported.
+ */
+
+const USERNAME = process.env.SDP_USERNAME || '';
+const PASSWORD = process.env.SDP_PASSWORD || '';
+
+function locate(page: Page, def: TabDef): Locator {
+  if (def.kind === 'settings-category') {
+    return page
+      .locator('button.settings-nav-button', { hasText: def.label })
+      .filter({ visible: true })
+      .first();
+  }
+  // String labels match the START of the accessible name, because some tabs carry
+  // an info icon / count after the text (e.g. "By Operatory ⓘ"). "Active" does not
+  // match "Inactive" because the match is anchored at the start.
+  const name =
+    typeof def.label === 'string'
+      ? new RegExp(`^\\s*${def.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i')
+      : def.label;
+  const asTab = page.getByRole('tab', { name });
+  const asButton = page.getByRole('button', { name });
+  return asTab.or(asButton).filter({ visible: true }).first();
+}
+
+function slug(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+}
+
+for (const def of PAGE_TABS) {
+  test(
+    `${def.name} (${def.route}): page loads, ${def.tabs.length} tab(s) work, APIs respond`,
+    { tag: ['@smoke', '@api'] },
+    async ({ page }, testInfo) => {
+      test.setTimeout(240_000);
+      const api = new ApiMonitor(page);
+
+      // --- login (its own API calls, incl. the known intermittent 500, are not judged)
+      api.step = 'login';
+      const loginPage = new LoginPage(page);
+      await loginPage.goto();
+      await loginPage.login(USERNAME, PASSWORD);
+      await new DashboardPage(page).dismissWelcomeModal().catch(() => {});
+
+      // --- open the page
+      api.step = 'page load';
+      await page.goto(def.route);
+      await page.waitForLoadState('domcontentloaded');
+      await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 });
+      if (def.route === '/ai-cockpit') {
+        await new AiCockpitPage(page).dismissSetDrivingModeModal().catch(() => {});
+      }
+      if (def.route === '/voice-agent') {
+        // First-visit "Setup Required" banner can sit over the page.
+        const dismiss = page.getByRole('button', { name: 'Dismiss', exact: true });
+        if (await dismiss.isVisible().catch(() => false)) {
+          await dismiss.click({ force: true }).catch(() => {});
+        }
+      }
+      await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {});
+      await page.waitForTimeout(2_000);
+
+      // --- click every tab
+      const missing: string[] = [];
+      const clicked: string[] = [];
+      for (const tab of def.tabs) {
+        const label = String(tab.label).replace(/^\/\^?|\/$/g, '');
+        api.step = `tab: ${label}`;
+        const el = locate(page, tab);
+        await el.waitFor({ state: 'visible', timeout: 6_000 }).catch(() => {});
+        if (!(await el.isVisible().catch(() => false))) {
+          missing.push(label);
+          continue;
+        }
+        await el.click({ force: true }).catch(async () => {
+          await el.dispatchEvent('click').catch(() => {});
+        });
+        clicked.push(label);
+        await page.waitForLoadState('networkidle', { timeout: 4_000 }).catch(() => {});
+        await page.waitForTimeout(900);
+        if (/\/login/.test(page.url())) {
+          missing.push(`${label} (session dropped to /login)`);
+          break;
+        }
+      }
+
+      // --- API inventory for the report
+      const judged = api.calls.filter((c) => c.step !== 'login');
+      const dir = path.join('reports', 'api');
+      fs.mkdirSync(dir, { recursive: true });
+      const inventory = (() => {
+        const sub = new Map<string, { endpoint: string; calls: number; statuses: number[]; slowestMs: number }>();
+        for (const c of judged) {
+          const k = `${c.method} ${c.url}`;
+          const r = sub.get(k) ?? { endpoint: k, calls: 0, statuses: [], slowestMs: 0 };
+          r.calls += 1;
+          if (!r.statuses.includes(c.status)) r.statuses.push(c.status);
+          r.slowestMs = Math.max(r.slowestMs, c.ms);
+          sub.set(k, r);
+        }
+        return [...sub.values()].sort((a, b) => a.endpoint.localeCompare(b.endpoint));
+      })();
+      fs.writeFileSync(
+        path.join(dir, `${slug(def.name)}.json`),
+        JSON.stringify(
+          { page: def.name, route: def.route, tabsClicked: clicked, tabsMissing: missing, endpoints: inventory },
+          null,
+          2,
+        ),
+      );
+      await testInfo.attach('api-inventory', {
+        body: JSON.stringify(inventory, null, 2),
+        contentType: 'application/json',
+      });
+
+      // --- verdicts (soft, so every problem on the page is listed at once)
+      expect.soft(missing, `tabs not found on ${def.name}`).toEqual([]);
+      const bad = [
+        ...new Set(
+          judged
+            .filter((c) => c.status === 0 || c.status >= 400)
+            .map((c) => `HTTP ${c.status || 'FAILED'}  ${c.method} ${c.url}  [${c.step}]`),
+        ),
+      ];
+      expect.soft(bad, `API calls that errored on ${def.name}`).toEqual([]);
+    },
+  );
+}

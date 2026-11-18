@@ -102,4 +102,55 @@ export class BasePage {
   async waitForNavigation() {
     await this.page.waitForLoadState('domcontentloaded');
   }
+
+  /** The label currently shown in the global practice selector (e.g. "4-2 — amazing dental - 3"). */
+  async getCurrentPracticeLabel(): Promise<string> {
+    return (
+      (await this.page.locator('.practice-name').first().innerText().catch(() => '')).trim() || ''
+    );
+  }
+
+  /**
+   * Switch the active practice using the global home-page practice selector
+   * (the ".practice-selector-trigger" in the header). Matching is by a
+   * substring of the option label, e.g. "4-1" or "amazing dentall-2".
+   *
+   * This performs a real context switch in the app (not a URL/param hack), then
+   * waits for the header to reflect the new practice.
+   */
+  async selectPractice(match: string): Promise<boolean> {
+    // Open the selector.
+    await this.page.locator('.practice-selector-trigger').first().click({ force: true }).catch(() => {});
+    await this.page.waitForTimeout(400);
+
+    const picked = await this.page
+      .evaluate((m) => {
+        const sel = document.querySelector('.practice-selector');
+        if (!sel) return false;
+        const opt = Array.from(sel.querySelectorAll('li,[role="option"],button,div')).find(
+          (e) =>
+            (e as HTMLElement).children.length <= 1 &&
+            new RegExp(m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test((e.textContent || '').trim()),
+        ) as HTMLElement | undefined;
+        if (opt) {
+          opt.click();
+          return true;
+        }
+        return false;
+      }, match)
+      .catch(() => false);
+
+    if (picked) {
+      // Wait for the header to show the selected practice.
+      await this.page
+        .waitForFunction(
+          (m) => new RegExp(m, 'i').test(document.querySelector('.practice-name')?.textContent || ''),
+          match,
+          { timeout: 15_000 },
+        )
+        .catch(() => {});
+      await this.page.waitForTimeout(1200); // allow the page data to re-fetch
+    }
+    return picked;
+  }
 }

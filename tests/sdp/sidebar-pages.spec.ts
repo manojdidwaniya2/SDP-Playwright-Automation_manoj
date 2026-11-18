@@ -49,7 +49,7 @@ test.describe('Post-login pages - authenticated', () => {
   });
 
   for (const def of SIDEBAR_PAGES) {
-    test(`${def.name} (${def.route}) loads with its content and sidebar`, async ({
+    test(`${def.name} (${def.route}) loads with its content and sidebar`, { tag: '@smoke' }, async ({
       page,
     }) => {
       await page.goto(def.route);
@@ -80,7 +80,7 @@ test.describe('Post-login pages - authenticated', () => {
 // Sidebar navigation (reach pages by clicking links, not typing URLs)
 // ---------------------------------------------------------------------------
 test.describe('Post-login pages - sidebar navigation', () => {
-  test('navigating via sidebar links opens the correct pages', async ({ page }) => {
+  test('navigating via sidebar links opens the correct pages', { tag: '@smoke' }, async ({ page }) => {
     await login(page);
     const dashboard = new DashboardPage(page);
 
@@ -100,7 +100,7 @@ test.describe('Post-login pages - sidebar navigation', () => {
     }
   });
 
-  test('session persists across a page reload', async ({ page }) => {
+  test('session persists across a page reload', { tag: '@smoke' }, async ({ page }) => {
     await login(page);
     await page.goto('/patients');
     await expect(page).toHaveURL(/\/patients/, { timeout: 20_000 });

@@ -25,7 +25,9 @@ export const SIDEBAR_PAGES: SidebarPageDef[] = [
   {
     route: '/ai-cockpit',
     name: 'AI Cockpit',
-    identifier: 'Your Driving Mode',
+    // Cockpit redesign: the page heading is now "Live Atlas" (the old
+    // "Your Driving Mode" section no longer exists).
+    identifier: 'Live Atlas',
   },
   {
     route: '/morning-report',

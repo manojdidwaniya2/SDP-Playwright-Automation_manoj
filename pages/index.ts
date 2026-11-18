@@ -21,3 +21,4 @@ export { GrowthConsolePage } from './GrowthConsolePage';
 export { RoiReportPage } from './RoiReportPage';
 export { WebsiteBuilderPage } from './WebsiteBuilderPage';
 export { SettingsPage } from './SettingsPage';
+export { PaymentsRcmSettingsPage } from './PaymentsRcmSettingsPage';

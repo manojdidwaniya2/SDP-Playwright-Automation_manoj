@@ -171,7 +171,7 @@ test.describe('SDP Login - Validation (Group C)', () => {
 });
 
 test.describe('SDP Login - Successful Login & routing (Group D)', () => {
-  test('D1: valid credentials sign in and leave /login', async ({ page }) => {
+  test('D1: valid credentials sign in and leave /login', { tag: '@sanity' }, async ({ page }) => {
     const login = await freshLogin(page);
     await login.login(USERNAME, PASSWORD);
     await expect(page).not.toHaveURL(/\/login/, { timeout: 25_000 });

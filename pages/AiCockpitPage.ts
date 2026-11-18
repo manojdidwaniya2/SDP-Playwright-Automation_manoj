@@ -28,6 +28,7 @@ export class AiCockpitPage extends BasePage {
   readonly agentsCountBadge: Locator;
   readonly creditBalanceButton: Locator;
   readonly manualDriveButton: Locator;
+  readonly userAvatar: Locator;
 
   // Driving mode / agents / sections
   readonly drivingModeHeading: Locator;
@@ -63,13 +64,12 @@ export class AiCockpitPage extends BasePage {
   // Safety-ladder rung labels (presence only)
   static readonly SAFETY_RUNGS = ['Off', 'Recommendation', 'Simulation', 'Full Self-Driving'];
 
-  // Top-nav anchor labels
+  // Top-nav anchor labels (current cockpit redesign; "Safety Ladder" and
+  // "Decisions Feed" were removed from the top nav).
   static readonly TOP_NAV = [
     'AI Cockpit',
     'This Morning',
-    'Safety Ladder',
     'Agents Board',
-    'Decisions Feed',
     'Credit Consumption',
     'Dental LLM',
   ];
@@ -77,8 +77,15 @@ export class AiCockpitPage extends BasePage {
   constructor(page: Page) {
     super(page);
 
+    // The hero h1 text varies with the practice's driving mode / safety ladder,
+    // e.g. "Your AI is analyzing and recommending agents" (Recommendation) vs
+    // "Your AI is executing live — every action logged and reversible for 24h"
+    // (Full Self-Driving). Match the stable "Your AI is …" prefix so the suite
+    // is mode-agnostic.
+    // Newer cockpit redesign: the h1 is "Live Atlas". Older layouts used
+    // "Your AI is …" (text varies with driving mode). Match either.
     this.heroHeading = page.getByRole('heading', {
-      name: /Your AI is analyzing and recommending agents/i,
+      name: /Your AI is\b|Live Atlas/i,
       level: 1,
     });
     this.policyLabel = page.getByText(/REINFORCEMENT LEARNING POLICY/i);
@@ -87,6 +94,12 @@ export class AiCockpitPage extends BasePage {
     this.agentsCountBadge = page.getByText(/\d+\s+Agents/).first();
     this.creditBalanceButton = page.getByRole('button', { name: /Credit balance/i });
     this.manualDriveButton = page.getByRole('button', { name: 'Manual Drive' });
+    // Identity now shows as an avatar button with the user's initials (e.g.
+    // "MA") rather than the email/name inline in the header.
+    this.userAvatar = page
+      .locator('header button')
+      .filter({ hasText: /^[A-Z]{1,2}$/ })
+      .first();
 
     this.drivingModeHeading = page.getByRole('heading', { name: 'Your Driving Mode' });
     this.recommendingHeading = page.getByRole('heading', { name: 'Your AI is recommending' });
@@ -190,7 +203,7 @@ export class AiCockpitPage extends BasePage {
         .evaluate(() =>
           Array.from(document.querySelectorAll('h1')).some(
             (h) =>
-              /Your AI is analyzing and recommending agents/i.test(h.textContent || '') &&
+              /Your AI is\b|Live Atlas/i.test(h.textContent || '') &&
               (h as HTMLElement).offsetParent !== null
           )
         )

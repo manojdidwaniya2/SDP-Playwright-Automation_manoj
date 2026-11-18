@@ -1,78 +1,32 @@
-# Resume Here — SDP Regression Automation
+# Resume here (saved 2026-11-18)
 
-_Last updated: 2026-10-05 (end of session)_
+Target: https://sdp.sikkasoft.com (SDP_BASE_URL in config/.env). Run from the repo root in PowerShell.
 
-## Where we are in the page-by-page plan
+## Quick commands
+- `npm run sanity`   login + AI Cockpit + Payments load (3 tests, ~1 min)
+- `npm run smoke`    17 page loads + sidebar nav + session reload (19 tests, ~5 min). Last run: 19/19 passed.
+- `npm run payments` Payments UI + DB checks. `npm run payments:send` adds the live send (creates a real $1.00 pending row on practice 4-1).
+- `npm run regression` everything except lockout. NOT yet completed (the one attempt was stopped).
+- Report: `npx playwright show-report reports/html`
 
-Deep, read-only, cross-browser (Chromium/Firefox/WebKit) suites, one page at a time.
+## In progress: tabs + API smoke (`tests/sdp/pages-tabs-api.spec.ts`)
+Clicks every tab on every page (map in `pages/pageTabs.ts`) and records API calls (`utils/apiMonitor.ts`).
+Per-page API inventory is written to `reports/api/*.json`.
 
-### Completed & green (all 3 browsers)
-| Page | Route | Spec | Tests |
-|------|-------|------|-------|
-| Patient Intake | `/intake-form-controller` | patient-intake*.spec.ts (3 files) | 57 |
-| Login | `/login` | login.spec.ts | 31 |
-| Sidebar smoke (all 17) | — | sidebar-pages.spec.ts | 35 |
-| AI Cockpit | `/ai-cockpit` | ai-cockpit.spec.ts | 30 |
-| Morning Huddle | `/morning-report` | morning-huddle.spec.ts | 24 |
-| Smart Scheduling | `/scheduling` | smart-scheduling.spec.ts | 22 |
-| Patients Now | `/patients` | patients-now.spec.ts | 21 (1 data-dep skip) |
-| Treatment Plans | `/treatment` | treatment-plans.spec.ts | 26 |
-| Insurance Verification | `/insurance` | insurance-verification.spec.ts | 23 |
+First run: 14 of 19 passed. The 5 that failed, and where they stand:
+1. Smart Scheduling, tabs not found: my test bug (tab text has an info icon). Locator fixed, NOT re-verified.
+2. ROI Report, "Daily" not found: real UI change (now Weekly/Monthly only). Removed from the map, NOT re-verified.
+3. Claims: `POST /api/v1/claims/GetPatientData` returns 400 on page load. Possible app defect, still to confirm.
+4. Inbox: `GET api.sikkasoft.com/v4/providers` returns 400. Possible app defect, still to confirm.
+5. Fee Optimization: one 429 on `GET /api/v1/auth/authorized-practices/D43386`. Probably rate limiting from back-to-back logins; re-run alone to confirm.
 
-### Completed since (added to the table above)
-| Claims | `/claims` | claims.spec.ts | 19 (1 data-dep skip) |
-| Payments (RCM) | `/payments` | payments.spec.ts | 25 |
-| Fee Optimization | `/fee-optimization` | fee-optimization.spec.ts | 19 |
-| AI Clinical Scribe | `/ai-clinical-scribe` | ai-clinical-scribe.spec.ts | 15 |
+Next step: `npx playwright test tests/sdp/pages-tabs-api.spec.ts --grep "Fee Optimization|Claims|Inbox|Smart Scheduling|ROI Report" --project=chromium --workers=1 --retries=0`
 
-- Claims — green on all 3 (Chromium 19, Firefox 18+1 skip, WebKit 19). Docs done.
-- Payments (RCM) — green on all 3 (25/25 each). High-sensitivity: never clicks
-  payment-method buttons, Preview, or AR Bulk Payment Request; never types Amount
-  Due. Configure → /settings. Docs done.
-- Fee Optimization — green on all 3 (19/19 each). No Configure button; only
-  "How to Use". Run Fee Optimizer verified present+disabled, never clicked. Docs done.
+## Known stale specs
+AI Cockpit was redesigned (heading is now "Live Atlas"). Only the heading checks were fixed; most of `ai-cockpit.spec.ts` (driving modes, agents queue, extra services) still targets the old layout. `roi-report.spec.ts` also expects the removed Daily view.
 
-- AI Clinical Scribe — green on all 3 (15/15 each). Simplest Clinical page: no
-  How to Use/Configure, no modals; read-only search; Today/Week/Month toggle. Docs done.
-
-## NEXT UP — Voice Agent (`/voice-agent`)
-
-Not yet started. Follow the standard flow: explore live via MCP → present case
-list → build `pages/VoiceAgentPage.ts` (+ export) → write
-`tests/sdp/voice-agent.spec.ts` → Chromium stabilize → Firefox + WebKit →
-write `docs/voice-agent-test-cases.md` + `docs/voice-agent-test-report.md`.
-
-Remaining after that: Inbox `/inbox` →
-Reputation Management `/reputation-management` → Agent Management `/agent-management`
-→ Growth Console `/growth-console` → ROI Report `/roi-report` →
-Website Builder `/website-builder` → Settings `/settings`.
-
-NOTE: session cookie expired overnight; the MCP browser needed a fresh login
-(fill username/password + Sign In) at the start of today's session.
-
-## Claims page facts (from live exploration)
-- Heading: "Claims" (h1). Subtitle: Practice / Location / Data refreshed / Refresh Interval.
-- Header buttons: optional "Show Summary" toggle (conditional), How to Setup, Configure.
-- **Configure navigates to `/settings`** (not a modal) — assert URL only, change nothing.
-- How to Setup modal heading: "Claims — How to Setup"; close via `button[aria-label="Close"]`.
-- Tabs: "Ready to Process" / "Processed" (Processed activates, shows empty-state on demo).
-- Toolbar: date range, **editable** search ("Search claims..."), conditional "Expand All",
-  "Export claim" (disabled when no data — never trigger the download).
-- Demo practice has 0 claims → assert structure/labels + empty-state, not counts.
-
-## Next pages after Claims (one-by-one)
-Payments (RCM) `/payments` → Fee Optimization `/fee-optimization` →
-AI Clinical Scribe `/ai-clinical-scribe` → Voice Agent `/voice-agent` →
-Inbox `/inbox` → Reputation Management `/reputation-management` →
-Agent Management `/agent-management` → Growth Console `/growth-console` →
-ROI Report `/roi-report` → Website Builder `/website-builder` → Settings `/settings`.
-
-## Standing conventions
-- Credentials in `config/.env` (`SDP_USERNAME` / `SDP_PASSWORD`); practice "amazing dental - 3".
-- Read-only / non-destructive on the live demo: never send campaigns/follow-ups, never
-  Verify/Retry-Writeback, never process claims, never trigger downloads, never edit configs.
-- Assert structure/labels, not daily-varying $ / % / counts.
-- Login helper: LoginPage.login() → DashboardPage.dismissWelcomeModal() → page.goto(route).
-- Run cross-browser one project at a time with `--workers=1` (background + poll `reports/*.log`).
-- Page objects live in `pages/` and are re-exported from `pages/index.ts`.
-- Specs live in `tests/sdp/`. Docs live in `docs/`.
+## Not done
+- GitHub: no remote, so the nightly workflow (.github/workflows/nightly.yml) cannot run yet.
+- `payments-rcm-bank-details.spec.ts` targets the DEV host (devsdp.sikkasoft.com); it was not created by me and is excluded from my runs.
+- Per-module docs were deleted at your request; only the Payments docs remain.
+- Test rows left in `mobile_payment_request` (practice 4-1) by the live send need someone with write access to remove.

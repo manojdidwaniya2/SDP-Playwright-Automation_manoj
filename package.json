@@ -15,6 +15,10 @@
     "report": "npx playwright show-report",
     "docs": "node scripts/gen-test-docs.mjs",
     "send-report": "node scripts/send-report.mjs",
+    "smoke": "npx playwright test tests/sdp --grep @smoke --project=chromium --workers=1",
+    "sanity": "npx playwright test tests/sdp --grep @sanity --project=chromium --workers=1",
+    "payments": "npx playwright test tests/sdp/payments.spec.ts tests/sdp/payments-db.spec.ts --project=chromium --workers=1",
+    "payments:send": "powershell -NoProfile -Command \"$env:RUN_PAYMENT_SEND=1; npx playwright test tests/sdp/payments.spec.ts tests/sdp/payments-db.spec.ts tests/sdp/payments-send.spec.ts --project=chromium --workers=1\"",
     "regression": "npx playwright test tests/sdp --project=chromium --workers=1 --grep-invert \"Account Lockout\"",
     "regression:email": "npm run regression; node scripts/send-report.mjs",
     "codegen": "npx playwright codegen"
@@ -32,6 +36,8 @@
     "@playwright/test": "^1.52.0",
     "archiver": "^7.0.1",
     "dotenv": "^16.4.7",
-    "nodemailer": "^10.1.0"
+    "mysql2": "^3.24.6",
+    "nodemailer": "^10.1.0",
+    "pdfkit": "0.20.2"
   }
 }

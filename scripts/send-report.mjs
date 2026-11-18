@@ -18,6 +18,12 @@
 // Optional:
 //   MAIL_SUBJECT_PREFIX  (default: "[SDP Regression]")
 //   RUN_LABEL            free-text label shown in the email (e.g. "Nightly")
+//
+// A PDF execution summary (reports/execution-report.pdf) is generated from
+// the same parsed results and attached alongside html-report.zip. If MAIL_TO
+// is unset, the report is sent to manoj.didwaniya@sikka.ai by default; set
+// MAIL_TO to send elsewhere instead (it fully replaces the default, it does
+// not add to it).
 
 import { readFileSync, existsSync, createWriteStream, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -25,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 import archiver from 'archiver';
 import dotenv from 'dotenv';
+import { buildPdfReport } from './build-pdf-report.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
@@ -49,6 +56,15 @@ function requireEnv(name) {
     process.exit(1);
   }
   return v;
+}
+
+// Default recipient for the PDF execution report. MAIL_TO (if set) is used
+// as-is and this address is NOT added on top of it, so an explicit MAIL_TO
+// always wins rather than silently gaining an extra recipient.
+const DEFAULT_REPORT_RECIPIENT = 'manoj.didwaniya@sikka.ai';
+
+function resolveRecipients() {
+  return env('MAIL_TO') || DEFAULT_REPORT_RECIPIENT;
 }
 
 // ---- 1. Parse the Playwright JSON results into a summary ----
@@ -134,8 +150,9 @@ async function main() {
       <h3 style="margin:18px 0 6px">Failures</h3>
       ${failList}
       ${s.note ? `<p style="color:#c0392b">${s.note}</p>` : ''}
-      <p style="color:#888;margin-top:18px">The full Playwright HTML report is attached (html-report.zip).
-      Unzip and open <code>html-report/index.html</code>.</p>
+      <p style="color:#888;margin-top:18px">A PDF execution summary is attached (execution-report.pdf).
+      The full interactive Playwright HTML report is also attached (html-report.zip) —
+      unzip and open <code>html-report/index.html</code>.</p>
     </div>`;
 
   const transporter = nodemailer.createTransport({
@@ -149,6 +166,17 @@ async function main() {
   });
 
   const attachments = [];
+
+  const pdfPath = await buildPdfReport(s, {
+    label,
+    baseUrl: env('SDP_BASE_URL'),
+  });
+  if (pdfPath && existsSync(pdfPath) && statSync(pdfPath).size > 0) {
+    attachments.push({ filename: 'execution-report.pdf', path: pdfPath });
+  } else {
+    console.error('✗ PDF execution report could not be built — continuing without it.');
+  }
+
   const zip = await zipHtmlReport();
   if (zip && existsSync(zip) && statSync(zip).size > 0) {
     attachments.push({ filename: 'html-report.zip', path: zip });
@@ -157,15 +185,16 @@ async function main() {
     attachments.push({ filename: 'results.json', path: jsonPath });
   }
 
+  const recipients = resolveRecipients();
   await transporter.sendMail({
     from: env('MAIL_FROM', env('MAIL_USER')),
-    to: requireEnv('MAIL_TO'),
+    to: recipients,
     subject,
     html,
     attachments,
   });
 
-  console.log(`✓ Report emailed to ${env('MAIL_TO')} — ${subject}`);
+  console.log(`✓ Report emailed to ${recipients} — ${subject}`);
   // Make the overall job reflect test outcome without failing the email step.
   // (The workflow decides whether to fail the job based on the test step.)
 }
