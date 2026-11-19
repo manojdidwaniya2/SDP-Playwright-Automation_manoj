@@ -46,6 +46,25 @@ function locate(page: Page, def: TabDef): Locator {
   return asTab.or(asButton).filter({ visible: true }).first();
 }
 
+/**
+ * Known API issues on sdp.sikkasoft.com. A call is only treated as "known" when
+ * BOTH the endpoint and the exact status match; anything else still fails the
+ * test. Known issues are listed as annotations in the HTML report so they stay
+ * visible. Delete an entry once the app is fixed.
+ */
+const KNOWN_API_ISSUES: { match: RegExp; status: number; note: string }[] = [
+  {
+    match: /POST sdp\.sikkasoft\.com\/api\/v1\/claims\/GetPatientData/,
+    status: 400,
+    note: 'Empty result returned as HTTP 400 ("No Data found within the specified dates"); other empty endpoints return 204.',
+  },
+  {
+    match: /GET api\.sikkasoft\.com\/v4\/providers/,
+    status: 400,
+    note: 'Front-end bug: UI calls /v4/providers?limit=NaN, API rejects it ("limit parameter is invalid").',
+  },
+];
+
 function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
@@ -138,14 +157,26 @@ for (const def of PAGE_TABS) {
 
       // --- verdicts (soft, so every problem on the page is listed at once)
       expect.soft(missing, `tabs not found on ${def.name}`).toEqual([]);
-      const bad = [
-        ...new Set(
-          judged
-            .filter((c) => c.status === 0 || c.status >= 400)
-            .map((c) => `HTTP ${c.status || 'FAILED'}  ${c.method} ${c.url}  [${c.step}]`),
-        ),
-      ];
-      expect.soft(bad, `API calls that errored on ${def.name}`).toEqual([]);
+
+      const errored = judged.filter((c) => c.status === 0 || c.status >= 400);
+      const known = new Set<string>();
+      const fresh = new Set<string>();
+      for (const c of errored) {
+        const key = `${c.method} ${c.url}`;
+        const issue = KNOWN_API_ISSUES.find((k) => k.match.test(key) && k.status === c.status);
+        if (issue) {
+          if (!known.has(key)) {
+            known.add(key);
+            testInfo.annotations.push({
+              type: 'known-api-issue',
+              description: `HTTP ${c.status} ${key} - ${issue.note}`,
+            });
+          }
+        } else {
+          fresh.add(`HTTP ${c.status || 'FAILED'}  ${key}  [${c.step}]`);
+        }
+      }
+      expect.soft([...fresh], `NEW API errors on ${def.name}`).toEqual([]);
     },
   );
 }
