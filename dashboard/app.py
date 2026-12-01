@@ -36,16 +36,33 @@ EXCLUDED = {"login-lockout", "payments-rcm-bank-details", "payments-send"}
 SEND_SPEC = "tests/sdp/payments-send.spec.ts"
 
 MODES = {
-    "smoke": "Smoke: every page loads (19 tests, ~5 min)",
-    "sanity": "Sanity: quick login + key pages (3 tests, ~1 min)",
-    "tabs_api": "Tabs + API: click every tab on every page, check every API (19 pages, ~10 min)",
-    "payments": "Payments (RCM): UI + database checks",
-    "modules": "Specific modules: choose which ones",
-    "full": "Full regression: everything (~3.5 hours)",
+    "smoke": ("Smoke", "Every page loads and every tab/API responds. Fastest check that the app is alive."),
+    "sanity": ("Sanity", "A few key checks: login, AI Cockpit and Payments open. About a minute."),
+    "full": ("Full regression", "Every test case in every module. Takes hours."),
+    "modules": ("By module", "Pick one or more modules (Payments, Claims, Inbox ...)."),
 }
 ICON = {"passed": "✅ PASS", "failed": "❌ FAIL", "flaky": "⚠️ FLAKY", "skipped": "⏭ SKIP"}
 
 st.set_page_config(page_title="SDP Test Runner", page_icon="🧪", layout="wide")
+
+st.markdown(
+    """
+    <style>
+      .block-container {padding-top: 2.2rem; max-width: 1280px;}
+      [data-testid="stMetric"] {background: #f6f8fb; border: 1px solid #e3e8ef; border-radius: 10px; padding: 10px 14px;}
+      [data-testid="stMetricLabel"] {color: #5b6676;}
+      [data-testid="stVerticalBlockBorderWrapper"] {border-radius: 12px;}
+      .stTabs [data-baseweb="tab-list"] {gap: 6px;}
+      .stTabs [data-baseweb="tab"] {padding: 8px 18px; font-weight: 600;}
+      h3 {margin-top: 0 !important;}
+      .hero {background: linear-gradient(90deg, #1f4e8c, #3b82c4); color: #fff; padding: 18px 24px;
+             border-radius: 12px; margin-bottom: 14px;}
+      .hero h1 {color: #fff; font-size: 1.6rem; margin: 0; padding: 0;}
+      .hero p {margin: 4px 0 0 0; opacity: .9;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -140,23 +157,35 @@ def active_run() -> dict | None:
 
 def build_args(mode: str, modules: list[str], browser: str, retries: int, include_send: bool):
     specs = available_specs()
-    args = [f"--project={browser}", "--workers=1", f"--retries={retries}"]
-    if mode == "smoke":
-        args = ["tests/sdp", "--grep", "@smoke"] + args
-    elif mode == "sanity":
-        args = ["tests/sdp", "--grep", "@sanity"] + args
-    elif mode == "tabs_api":
-        args = ["tests/sdp/pages-tabs-api.spec.ts"] + args
-    elif mode == "payments":
-        files = [specs["Payments"], specs["Payments DB"]] + ([SEND_SPEC] if include_send else [])
-        args = files + args
+    opts = [f"--project={browser}", "--workers=1", f"--retries={retries}"]
+    if mode in ("smoke", "sanity"):
+        args = ["tests/sdp", "--grep", f"@{mode}"] + opts
     elif mode == "modules":
-        args = [specs[m] for m in modules] + args
+        files = [specs[m] for m in modules] + ([SEND_SPEC] if include_send else [])
+        args = files + opts
     else:  # full
-        files = list(specs.values()) + ([SEND_SPEC] if include_send else [])
-        args = files + args
-    env = {"RUN_PAYMENT_SEND": "1"} if include_send and mode in ("payments", "full") else {}
+        args = list(specs.values()) + ([SEND_SPEC] if include_send else []) + opts
+    env = {"RUN_PAYMENT_SEND": "1"} if include_send else {}
     return args, env
+
+
+def planned_cases(mode: str, modules: list[str], include_send: bool) -> pd.DataFrame:
+    """The exact test cases the chosen run will execute, from Playwright's own list."""
+    cat = load_catalog()
+    base = cat[cat["In full run"] == "yes"]
+    if mode in ("smoke", "sanity"):
+        v = base[base["Tags"].str.contains(mode)]
+    elif mode == "modules":
+        v = base[base["Module"].isin(modules)]
+    else:
+        v = base
+    if include_send:
+        v = pd.concat([v, cat[cat["Spec file"].str.contains("payments-send")]])
+    return v
+
+
+def browser_of(run: dict) -> str:
+    return next((a.split("=", 1)[1] for a in run.get("args", []) if a.startswith("--project=")), "chromium")
 
 
 def start_run(label: str, mode: str, args: list[str], env: dict) -> str:
@@ -222,7 +251,7 @@ def load_cases(path: str, mtime: float) -> pd.DataFrame:
                 err = ansi.sub("", (bad or last).get("error", {}).get("message", "")) if status in ("failed", "flaky") else ""
                 note = next((a.get("description", "") for a in t.get("annotations", []) if a.get("type") == "skip"), "")
                 rows.append({
-                    "Module": nice(sp.get("file", fname).removesuffix(".spec.ts")),
+                    "Module": nice(Path(sp.get("file", fname)).name.removesuffix(".spec.ts")),
                     "Group": " › ".join(here),
                     "Test case": re.sub(r"\s*@\w+", "", sp["title"]).strip(),
                     "Status": ICON[status],
@@ -251,7 +280,7 @@ def load_catalog() -> pd.DataFrame:
         for s in suite.get("suites", []):
             walk(s, here, fname)
         for sp in suite.get("specs", []):
-            stem = sp.get("file", fname).removesuffix(".spec.ts")
+            stem = Path(sp.get("file", fname)).name.removesuffix(".spec.ts")
             tags = sorted({*sp.get("tags", []), *[x[1:] for x in re.findall(r"@\w+", sp["title"])]})
             rows.append({
                 "Module": nice(stem),
@@ -281,94 +310,135 @@ with st.sidebar:
     )
     st.caption("Only one run at a time (same login account).")
 
+st.markdown(
+    f'<div class="hero"><h1>🧪 SDP Test Runner</h1>'
+    f'<p>Choose what to run, review the test cases, then start. Target: {base_url()}</p></div>',
+    unsafe_allow_html=True,
+)
+
 tab_run, tab_reports, tab_catalog = st.tabs(["▶ Run tests", "📊 Reports", "📋 Test catalog"])
 
 # ----------------------------------------------------------------------------- run tab
+@st.fragment(run_every=3)
+def live_panel():
+    run = active_run()
+    if not run:
+        if st.session_state.pop("was_running", False):
+            st.rerun()  # run just finished: refresh the whole page so reports appear
+        return
+    st.session_state["was_running"] = True
+    done, total, tail = log_progress(run["dir"])
+    started = datetime.fromisoformat(run["started"])
+    with st.container(border=True):
+        st.markdown(f"#### ⏳ Running: {run['label']}")
+        st.caption(f"{browser_of(run)} · started {started:%H:%M:%S} · "
+                   f"running for {fmt_dur((datetime.now() - started).total_seconds() * 1000)}")
+        if total:
+            st.progress(min(done / total, 1.0), text=f"about {min(done, total)} of {total} tests finished "
+                                                      "(retries make the count approximate)")
+        else:
+            st.progress(0.0, text="starting Playwright...")
+        with st.expander("Live log", expanded=False):
+            st.code(tail or "waiting for output...", language="text")
+        if st.button("⏹ Stop this run", type="secondary"):
+            stop_run(run)
+            st.rerun()
+
+
 with tab_run:
     active = active_run()
-    left, right = st.columns([5, 6], gap="large")
+    live_panel()
 
-    with left:
-        st.subheader("What do you want to run?")
-        mode = st.radio("Run type", list(MODES), format_func=MODES.get, label_visibility="collapsed")
+    if not active:
+        last = next(iter(list_runs()), None)
+        if last and last.get("summary"):
+            s_ = last["summary"]
+            with st.container(border=True):
+                st.markdown(f"**Last run:** {last['label']} · {last['status']} · {last['started'].replace('T', ' ')}")
+                a, b, c, d = st.columns(4)
+                a.metric("Passed", s_["passed"]); b.metric("Failed", s_["failed"])
+                c.metric("Flaky", s_["flaky"]); d.metric("Skipped", s_["skipped"])
+                st.caption("Open the **Reports** tab for every case, the web report and the PDF.")
+
+    # ---- Step 1: choose
+    with st.container(border=True):
+        st.markdown("### 1 · What do you want to run?")
+        mode = st.radio(
+            "Run type", list(MODES), format_func=lambda k: MODES[k][0], horizontal=True,
+            label_visibility="collapsed",
+        )
+        st.caption(MODES[mode][1])
 
         specs = available_specs()
         modules: list[str] = []
         if mode == "modules":
             modules = st.multiselect("Modules", list(specs), placeholder="Choose one or more modules")
 
-        c1, c2 = st.columns(2)
-        browser = c1.selectbox("Browser", ["chromium", "firefox", "webkit"])
-        retries = c2.selectbox("Retries on failure", [0, 1, 2], index=1)
-
         include_send = False
-        if mode in ("payments", "full"):
-            include_send = st.checkbox("Include the live payment send (case 5)")
+        if mode == "full" or (mode == "modules" and "Payments" in modules):
+            include_send = st.checkbox("Also run the live payment send (Payments case 5)")
             if include_send:
                 st.warning(
                     "This sends a REAL $1.00 payment request to test patient 'Allen Allowed' on practice 4-1 "
-                    "and adds a pending row to `mobile_payment_request`. My database access is read-only, so "
+                    "and adds a pending row to `mobile_payment_request`. Database access here is read-only, so "
                     "someone with write access has to clean those rows up.",
                     icon="⚠️",
                 )
-                include_send = st.checkbox("I understand - send it", key="confirm_send")
+                include_send = st.checkbox("I understand - include the send", key="confirm_send")
 
-        invalid = mode == "modules" and not modules
+        with st.expander("Advanced settings"):
+            c1, c2 = st.columns(2)
+            browser = c1.selectbox("Browser", ["chromium", "firefox", "webkit"])
+            retries = c2.selectbox("Retries on failure", [0, 1, 2], index=1)
+
+    invalid = mode == "modules" and not modules
+
+    # ---- Step 2: preview
+    with st.container(border=True):
+        st.markdown("### 2 · These test cases will run")
+        if invalid:
+            st.info("Choose at least one module above to see its test cases.")
+        else:
+            try:
+                plan = planned_cases(mode, modules, include_send)
+            except Exception as exc:  # noqa: BLE001
+                plan = None
+                st.error(f"Could not read the test list from Playwright: {exc}")
+            if plan is not None:
+                n = len(plan)
+                est = fmt_dur(n * 25 * 1000)
+                k1, k2, k3 = st.columns(3)
+                k1.metric("Test cases", n)
+                k2.metric("Modules", plan["Module"].nunique())
+                k3.metric("Rough time", f"~{est}", help="Based on about 25 seconds per case from the last full run.")
+                if n == 0:
+                    st.warning("No test cases match this choice.")
+                else:
+                    by = plan.groupby("Module").size().rename("Cases").reset_index()
+                    left_c, right_c = st.columns([2, 3], gap="large")
+                    left_c.dataframe(by, hide_index=True, use_container_width=True, height=min(420, 38 + 35 * len(by)))
+                    with right_c:
+                        q = st.text_input("Search these cases", key="plan_q", placeholder="type to filter...")
+                        view = plan[plan["Test case"].str.contains(q, case=False, regex=False)] if q else plan
+                        st.dataframe(view[["Module", "Test case"]], hide_index=True,
+                                     use_container_width=True, height=min(420, 38 + 35 * max(len(view), 1)))
+
+    # ---- Step 3: start
+    with st.container(border=True):
+        st.markdown("### 3 · Start")
         args, env = build_args(mode, modules, browser, retries, include_send) if not invalid else ([], {})
-        if mode == "full" and not invalid:
-            st.caption("Full regression takes about 3.5 hours on Chromium. It can be left running.")
         if args:
-            st.code("npx playwright test " + " ".join(args), language="bash")
-
-        if st.button("▶ Start run", type="primary", disabled=bool(active) or invalid, use_container_width=True):
+            with st.expander("Command that will be run"):
+                st.code("npx playwright test " + " ".join(args), language="bash")
+        if mode == "full" and not invalid:
+            st.caption("Full regression takes hours on Chromium. It keeps running if you close this page.")
+        if st.button("▶ Start execution", type="primary", disabled=bool(active) or invalid):
             label = {"smoke": "SDP Smoke Test Report", "sanity": "SDP Sanity Test Report",
-                     "tabs_api": "SDP Pages, Tabs & API Report", "payments": "SDP Payments (RCM) Test Report",
                      "modules": "SDP Module Test Report", "full": "SDP Regression Test Report"}[mode]
             start_run(label, mode, args, env)
             st.rerun()
         if active:
-            st.caption("A run is already in progress - wait for it to finish, or stop it on the right.")
-
-    with right:
-        st.subheader("Current run")
-
-        @st.fragment(run_every=3)
-        def live_panel():
-            run = active_run()
-            if not run:
-                if st.session_state.pop("was_running", False):
-                    st.rerun()  # run just finished: refresh the whole page so reports appear
-                last = next(iter(list_runs()), None)
-                if last:
-                    s = last.get("summary") or {}
-                    st.write(f"Last run: **{last['label']}** - {last['status']}")
-                    if s:
-                        a, b, c, d = st.columns(4)
-                        a.metric("Passed", s["passed"]); b.metric("Failed", s["failed"])
-                        c.metric("Flaky", s["flaky"]); d.metric("Skipped", s["skipped"])
-                    st.caption("Open the **Reports** tab for the full case list, the web report and the PDF.")
-                else:
-                    st.caption("No runs yet. Choose what to run on the left and press **Start run**.")
-                return
-            st.session_state["was_running"] = True
-            done, total, tail = log_progress(run["dir"])
-            started = datetime.fromisoformat(run["started"])
-            st.write(f"**{run['label']}** - {browser_of(run)} - started {started:%H:%M:%S}, "
-                     f"running for {fmt_dur((datetime.now() - started).total_seconds() * 1000)}")
-            if total:
-                st.progress(min(done / total, 1.0), text=f"about {min(done, total)} of {total} tests finished "
-                                                          "(retries make the count approximate)")
-            else:
-                st.progress(0.0, text="starting Playwright...")
-            st.code(tail or "waiting for output...", language="text")
-            if st.button("⏹ Stop this run", type="secondary"):
-                stop_run(run)
-                st.rerun()
-
-        def browser_of(run: dict) -> str:
-            return next((a.split("=", 1)[1] for a in run.get("args", []) if a.startswith("--project=")), "chromium")
-
-        live_panel()
+            st.caption("A run is already in progress. Wait for it to finish, or stop it above.")
 
 # ----------------------------------------------------------------------------- reports tab
 with tab_reports:
