@@ -15,6 +15,7 @@
     "report": "npx playwright show-report",
     "docs": "node scripts/gen-test-docs.mjs",
     "send-report": "node scripts/send-report.mjs",
+    "report:regression": "node scripts/gen-regression-report.mjs reports/full-regression-results.json reports/regression-report",
     "smoke": "npx playwright test tests/sdp --grep @smoke --project=chromium --workers=1",
     "sanity": "npx playwright test tests/sdp --grep @sanity --project=chromium --workers=1",
     "payments": "npx playwright test tests/sdp/payments.spec.ts tests/sdp/payments-db.spec.ts --project=chromium --workers=1",
