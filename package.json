@@ -22,7 +22,8 @@
     "payments:send": "powershell -NoProfile -Command \"$env:RUN_PAYMENT_SEND=1; npx playwright test tests/sdp/payments.spec.ts tests/sdp/payments-db.spec.ts tests/sdp/payments-send.spec.ts --project=chromium --workers=1\"",
     "regression": "npx playwright test tests/sdp --project=chromium --workers=1 --grep-invert \"Account Lockout\"",
     "regression:email": "npm run regression; node scripts/send-report.mjs",
-    "codegen": "npx playwright codegen"
+    "codegen": "npx playwright codegen",
+    "dashboard": "start-dashboard.bat"
   },
   "keywords": [
     "playwright",

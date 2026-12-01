@@ -1,4 +1,4 @@
-// Builds a formatted regression report (HTML + PDF) from Playwright's JSON results.
+﻿// Builds a formatted regression report (HTML + PDF) from Playwright's JSON results.
 //
 //   node scripts/gen-regression-report.mjs [results.json] [outDir]
 //   defaults: reports/results.json  ->  reports/regression-report/
@@ -76,6 +76,7 @@ function walk(suite, trail, file) {
         skipNote,
         known,
         tags,
+        project: t.projectName || '',
       });
     }
   }
@@ -105,6 +106,10 @@ const modules = [...byModule.entries()].map(([name, list]) => ({
   flaky: list.filter((c) => c.status === 'flaky').length,
   skipped: list.filter((c) => c.status === 'skipped').length,
 }));
+
+const TITLE = process.env.REPORT_TITLE || 'SDP Regression Test Report';
+const browserLabel =
+  [...new Set(cases.map((c) => c.project).filter(Boolean))].map((b) => b[0].toUpperCase() + b.slice(1)).join(', ') || 'Chromium';
 
 const label = { passed: 'PASS', failed: 'FAIL', flaky: 'FLAKY', skipped: 'SKIP' };
 
@@ -171,9 +176,9 @@ const moduleSections = modules
   })
   .join('\n');
 
-const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SDP Regression Report</title><style>${css}</style></head><body><div class="wrap">
-<header class="top"><h1>SDP Regression Test Report</h1>
-<div class="meta">Application: ${esc(process.env.SDP_BASE_URL || 'https://sdp.sikkasoft.com')} &nbsp;|&nbsp; Browser: Chromium &nbsp;|&nbsp; Playwright ${esc(data.config?.version || '')}<br>
+const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(TITLE)}</title><style>${css}</style></head><body><div class="wrap">
+<header class="top"><h1>${esc(TITLE)}</h1>
+<div class="meta">Application: ${esc(process.env.SDP_BASE_URL || 'https://sdp.sikkasoft.com')} &nbsp;|&nbsp; Browser: ${esc(browserLabel)} &nbsp;|&nbsp; Playwright ${esc(data.config?.version || '')}<br>
 Run started: ${esc(started.toLocaleString())} &nbsp;|&nbsp; Duration: ${fmtMs(durationMs)} &nbsp;|&nbsp; Specs: ${modules.length} &nbsp;|&nbsp; Retries allowed: ${esc(data.config?.projects?.[0]?.retries ?? '')}</div>
 <span class="verdict">${verdict}</span></header>
 <div class="cards">
@@ -216,7 +221,7 @@ await page.pdf({
   displayHeaderFooter: true,
   headerTemplate: '<span></span>',
   footerTemplate:
-    '<div style="width:100%;font-size:8px;color:#6b7280;padding:0 10mm;display:flex;justify-content:space-between"><span>SDP Regression Report</span><span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>',
+    '<div style="width:100%;font-size:8px;color:#6b7280;padding:0 10mm;display:flex;justify-content:space-between"><span>SDP Test Report</span><span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>',
 });
 await browser.close();
 

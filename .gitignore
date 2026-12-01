@@ -28,3 +28,7 @@ storageState.json
 
 # Generated report archive
 reports/html-report.zip
+
+.venv-dashboard/
+reports/runs/
+__pycache__/
