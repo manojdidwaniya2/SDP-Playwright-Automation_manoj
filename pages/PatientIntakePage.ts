@@ -231,6 +231,61 @@ export class PatientIntakePage extends BasePage {
   /**
    * Column header text of the currently visible table (first table on page).
    */
+  /**
+   * Smart Agent: set the "Filter by Dates" range (MM/DD/YYYY) and confirm.
+   * Opens the picker, types both dates into the From/To boxes, presses Confirm.
+   */
+  async filterByDateRange(from: string, to: string = from): Promise<void> {
+    await this.datePickerButton.click();
+    const dialogTitle = this.page.getByText('Filter by Dates', { exact: true });
+    await dialogTitle.waitFor({ state: 'visible', timeout: 10_000 });
+    const boxes = this.page.locator('input').filter({ hasNot: this.page.locator('[type=checkbox]') });
+    const dateBoxes: Locator[] = [];
+    const n = await boxes.count();
+    for (let i = 0; i < n; i += 1) {
+      const v = await boxes.nth(i).inputValue().catch(() => '');
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(v) && (await boxes.nth(i).isVisible())) dateBoxes.push(boxes.nth(i));
+    }
+    if (dateBoxes.length < 2) throw new Error('Date filter From/To boxes not found');
+    await dateBoxes[0].fill(from);
+    await dateBoxes[0].press('Tab');
+    await dateBoxes[1].fill(to);
+    await dateBoxes[1].press('Tab');
+    await this.page.getByRole('button', { name: 'Confirm' }).click();
+    await dialogTitle.waitFor({ state: 'hidden', timeout: 10_000 });
+    await this.page.waitForLoadState('networkidle').catch(() => {});
+    await this.page.waitForTimeout(800);
+  }
+
+  /** Smart Agent: pick a quick preset in the date filter ("Today", "Tomorrow", ...). */
+  async filterByPreset(preset: string): Promise<void> {
+    await this.datePickerButton.click();
+    await this.page.getByText('Filter by Dates', { exact: true }).waitFor({ state: 'visible', timeout: 10_000 });
+    await this.page.getByText(preset, { exact: true }).click();
+    const confirm = this.page.getByRole('button', { name: 'Confirm' });
+    if (await confirm.isVisible().catch(() => false)) await confirm.click();
+    await this.page.waitForLoadState('networkidle').catch(() => {});
+    await this.page.waitForTimeout(800);
+  }
+
+  /**
+   * Read the visible appointments table as objects keyed by column header
+   * ("Appt Date", "Patient Name", "Email", ...). Rows with fewer cells than
+   * headers (empty-state messages) are ignored.
+   */
+  async readAppointmentRows(): Promise<Record<string, string>[]> {
+    await this.page.waitForTimeout(500);
+    return await this.page.evaluate(() => {
+      const table = document.querySelector('table');
+      if (!table) return [];
+      const heads = Array.from(table.querySelectorAll('thead th')).map((h) => (h.textContent || '').trim());
+      return Array.from(table.querySelectorAll('tbody tr'))
+        .map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => (td.textContent || '').trim()))
+        .filter((cells) => cells.length >= heads.length)
+        .map((cells) => Object.fromEntries(heads.map((h, i) => [h, cells[i]]).filter(([h]) => h)));
+    });
+  }
+
   async getTableHeaders(): Promise<string[]> {
     const headers = this.page.locator('table thead th');
     await headers.first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
