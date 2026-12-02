@@ -1,4 +1,4 @@
-"""SDP Test Runner - Streamlit dashboard for the Playwright regression suite.
+﻿"""SDP Test Runner - Streamlit dashboard for the Playwright regression suite.
 
     streamlit run dashboard/app.py          (or double-click start-dashboard.bat)
 
@@ -265,6 +265,89 @@ def load_cases(path: str, mtime: float) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+_TEST_RE = re.compile(r"^\s*test(?:\.(?:skip|only|fixme))?\(\s*(['\"`])(.+?)\1", re.M)
+
+
+def _words(s: str) -> str:
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s).replace("_", " ").replace(".", " ")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _statements(body: str) -> list[str]:
+    """Split a test body into statements (paren-aware, ignores comments)."""
+    body = re.sub(r"//[^\n]*", "", body)
+    out, buf, depth = [], "", 0
+    for ch in body:
+        buf += ch
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == ";" and depth <= 0:
+            out.append(buf.strip()); buf = ""
+    return [o for o in out if o]
+
+
+def _step(st_: str) -> str | None:
+    st_ = re.sub(r"\s+", " ", st_).strip().rstrip(";")
+    if not st_.startswith(("await ", "const ", "let ")) and "expect(" not in st_:
+        return None
+    st_ = re.sub(r"^(const|let)\s+[\w{}\s,\[\]]+=\s*", "", st_)
+    st_ = st_.removeprefix("await ").strip()
+    m = re.match(r"expect(?:\.soft)?\((.+?)\)\.(not\.)?(\w+)\((.*)\)$", st_)
+    if m:
+        target, neg, matcher, arg = m.groups()
+        arg = arg[:60]
+        return f"Check: {_words(target)[:70]} {'NOT ' if neg else ''}{_words(matcher)} {arg}".strip()
+    m = re.match(r"(.+?)\.(goto)\((.*?)\)", st_)
+    if m:
+        return f"Open {m.group(3)[:70]}"
+    m = re.match(r"(.+)\.(click|dblclick|check|uncheck|hover|press|selectOption|fill|type)\((.*)\)$", st_)
+    if m:
+        verb = {"fill": "Enter", "type": "Enter", "selectOption": "Select", "click": "Click", "dblclick": "Double-click",
+                "check": "Tick", "uncheck": "Untick", "hover": "Hover", "press": "Press"}[m.group(2)]
+        arg = f" ({m.group(3)[:40]})" if m.group(3) and m.group(2) in ("fill", "type", "selectOption", "press") else ""
+        return f"{verb}: {_words(m.group(1))[:70]}{arg}"
+    m = re.match(r"([\w.]+)\(", st_)
+    if m:
+        name = m.group(1)
+        if re.search(r"waitFor(Timeout|LoadState)|attach|path\.|console\.|JSON\.|filter|map\(|push|test\.(skip|info)", name):
+            return None
+        return _words(name).capitalize()
+    return None
+
+
+def _classify(body: str, tags: str) -> str:
+    uses_db = bool(re.search(r"getDistinctBillTypes|getPatientsForPractice|getMaxPaymentRequestId|waitForNewPaymentRequest|getRecentPortalMsgs|findForm|\bquery[(<]", body))
+    uses_api = bool(re.search(r"ApiMonitor|apiMonitor|waitForResponse|waitForRequest|page\.request", body)) or "api" in tags
+    if uses_db:
+        return "Database + UI"
+    return "UI + API" if uses_api else "UI"
+
+
+@st.cache_data(show_spinner=False, ttl=900)
+def parse_spec_sources() -> dict[str, dict]:
+    """{spec file name: {'tests': {title: (type, steps)}, 'only': (type, steps) | None}} from the .ts source."""
+    res = {}
+    for f in SPEC_DIR.glob("*.spec.ts"):
+        src = f.read_text("utf-8", errors="ignore")
+        hits = list(_TEST_RE.finditer(src))
+        tests = {}
+        for i, h in enumerate(hits):
+            end = hits[i + 1].start() if i + 1 < len(hits) else len(src)
+            chunk = src[h.start():end]
+            head = chunk[: chunk.find("=>") + 2] if "=>" in chunk else ""
+            body = chunk[len(head):].lstrip()
+            body = body[1:] if body.startswith("{") else body
+            body = re.sub(r"\}\s*\)\s*;?\s*(\}\s*\)\s*;?\s*)*$", "", body.rstrip())
+            steps = [s for s in (_step(x) for x in _statements(body)) if s]
+            tags = " ".join(re.findall(r"@\w+", head + h.group(2)))
+            title = re.sub(r"\s*@\w+", "", h.group(2)).strip()
+            tests[title] = (_classify(body, tags), steps)
+        res[f.name] = {"tests": tests, "only": next(iter(tests.values())) if len(tests) == 1 else None}
+    return res
+
+
 @st.cache_data(show_spinner="Reading the test list from Playwright...", ttl=900)
 def load_catalog() -> pd.DataFrame:
     npx = "npx.cmd"
@@ -282,10 +365,17 @@ def load_catalog() -> pd.DataFrame:
         for sp in suite.get("specs", []):
             stem = Path(sp.get("file", fname)).name.removesuffix(".spec.ts")
             tags = sorted({*sp.get("tags", []), *[x[1:] for x in re.findall(r"@\w+", sp["title"])]})
+            title = re.sub(r"\s*@\w+", "", sp["title"]).strip()
+            src = parse_spec_sources().get(f"{stem}.spec.ts", {})
+            kind, steps = src.get("tests", {}).get(title) or src.get("only") or ("UI", [])
+            if "api" in tags and kind == "UI":
+                kind = "UI + API"
             rows.append({
                 "Module": nice(stem),
                 "Group": " › ".join(here),
-                "Test case": re.sub(r"\s*@\w+", "", sp["title"]).strip(),
+                "Test case": title,
+                "Type": kind,
+                "Steps": "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)),
                 "Tags": ", ".join(tags),
                 "Spec file": sp.get("file", fname),
                 "In full run": "no" if stem in EXCLUDED else "yes",
@@ -420,8 +510,21 @@ with tab_run:
                     with right_c:
                         q = st.text_input("Search these cases", key="plan_q", placeholder="type to filter...")
                         view = plan[plan["Test case"].str.contains(q, case=False, regex=False)] if q else plan
-                        st.dataframe(view[["Module", "Test case"]], hide_index=True,
-                                     use_container_width=True, height=min(420, 38 + 35 * max(len(view), 1)))
+                        ev = st.dataframe(view[["Module", "Type", "Test case"]], hide_index=True,
+                                          use_container_width=True, height=min(420, 38 + 35 * max(len(view), 1)),
+                                          on_select="rerun", selection_mode="single-row", key="plan_table")
+                    types = plan["Type"].value_counts()
+                    st.caption("Types: " + " · ".join(f"{k}: {v}" for k, v in types.items())
+                               + "  (UI = clicks and checks on the page, API = also checks the network calls, "
+                                 "Database = also checks the database)")
+                    rows_sel = ev.selection.rows if ev else []
+                    if rows_sel:
+                        r = view.iloc[rows_sel[0]]
+                        with st.container(border=True):
+                            st.markdown(f"**{r['Test case']}**  ·  {r['Type']}")
+                            st.code(r["Steps"] or "(no steps could be read from the code)", language="text")
+                    else:
+                        st.caption("Click a row to see its steps.")
 
     # ---- Step 3: start
     with st.container(border=True):

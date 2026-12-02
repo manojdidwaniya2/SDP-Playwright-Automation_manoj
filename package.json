@@ -23,7 +23,8 @@
     "regression": "npx playwright test tests/sdp --project=chromium --workers=1 --grep-invert \"Account Lockout\"",
     "regression:email": "npm run regression; node scripts/send-report.mjs",
     "codegen": "npx playwright codegen",
-    "dashboard": "start-dashboard.bat"
+    "dashboard": "start-dashboard.bat",
+    "intake:capture": "scripts\\\\intake-capture.bat"
   },
   "keywords": [
     "playwright",

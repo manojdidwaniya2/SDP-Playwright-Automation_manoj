@@ -1,4 +1,4 @@
-import { Page, Locator } from '@playwright/test';
+﻿import { Page, Locator } from '@playwright/test';
 import { BasePage } from './BasePage';
 
 /**
@@ -309,7 +309,8 @@ export class PatientIntakePage extends BasePage {
   async addBuilderField(label: string) {
     // Palette buttons render an icon + the label; match by the label text.
     await this.page
-      .getByRole('button', { name: new RegExp(label, 'i') })
+      // Anchored: the app header now has a "Texts" button that an unanchored /Text/i matched first.
+      .getByRole('button', { name: new RegExp(`(^|\\s)${label}\\s*$`, 'i') })
       .first()
       .click();
     await this.page.waitForTimeout(300);
