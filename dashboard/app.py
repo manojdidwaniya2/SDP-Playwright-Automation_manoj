@@ -138,23 +138,24 @@ URL_PRESETS = {
 SENSITIVE_URL_HINTS = ("devsdp.", "preview-", ".preview.")
 
 
-def target_picker() -> tuple[str, str, str]:
+def target_picker(key_prefix: str = "run", heading: str = "### 0 · Which site to test") -> tuple[str, str, str]:
     """Render the target/login picker. Returns (base_url_override, username_override, password_override);
-    each is '' to mean "use config/.env"."""
-    st.markdown("### 0 · Which site to test")
-    choice = st.selectbox("Target", list(URL_PRESETS), help="Defaults to whatever is in config/.env.")
+    each is '' to mean "use config/.env". key_prefix keeps widget keys unique when this is
+    rendered more than once on the page (e.g. Run tests tab and Security probes tab)."""
+    st.markdown(heading)
+    choice = st.selectbox("Target", list(URL_PRESETS), help="Defaults to whatever is in config/.env.", key=f"{key_prefix}_target_choice")
     url_override = URL_PRESETS[choice]
     if url_override == "__custom__":
         url_override = st.text_input(
             "Custom base URL", placeholder="https://<name>.preview-sdp.sikkasoft.com/",
-            help="A preview/branch deployment link, or any other SDP URL.",
+            help="A preview/branch deployment link, or any other SDP URL.", key=f"{key_prefix}_target_custom",
         ).strip()
-    show_login = st.toggle("Use a different login for this run", value=False)
+    show_login = st.toggle("Use a different login for this run", value=False, key=f"{key_prefix}_target_login_toggle")
     user_override = pass_override = ""
     if show_login:
         c1, c2 = st.columns(2)
-        user_override = c1.text_input("Username", key="target_user").strip()
-        pass_override = c2.text_input("Password", type="password", key="target_pass").strip()
+        user_override = c1.text_input("Username", key=f"{key_prefix}_target_user").strip()
+        pass_override = c2.text_input("Password", type="password", key=f"{key_prefix}_target_pass").strip()
         st.caption("Used only for this run's process environment. Never written to config/.env or to any file.")
 
     effective = url_override or base_url()
@@ -167,6 +168,14 @@ def target_picker() -> tuple[str, str, str]:
     else:
         st.caption(f"Effective target: `{effective}`")
     return url_override, user_override, pass_override
+
+
+def target_is_sensitive(url_override: str) -> bool:
+    """True if the effective target looks like a non-production/dev/preview host -
+    the only kind of host the security probes (scripts/security-probe-lib.mjs
+    requireDevHost()) will run against without an explicit extra override."""
+    effective = (url_override or base_url()).lower()
+    return any(h in effective for h in SENSITIVE_URL_HINTS)
 
 
 def fmt_dur(ms: float) -> str:
@@ -218,6 +227,8 @@ def list_runs() -> list[dict]:
 
 
 def active_run() -> dict | None:
+    """Any in-progress run - Playwright or security probes. Both use the same login account
+    and the same devsdp/preview host when a security run is going, so only one at a time."""
     return next((r for r in list_runs() if r.get("status") in ("running", "starting")), None)
 
 
@@ -255,7 +266,7 @@ def browser_of(run: dict) -> str:
     return next((a.split("=", 1)[1] for a in run.get("args", []) if a.startswith("--project=")), "chromium")
 
 
-def start_run(label: str, mode: str, args: list[str], env: dict) -> str:
+def start_run(label: str, mode: str, args: list[str], env: dict, job_script: str = "job.py") -> str:
     rid = datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{mode}"
     run_dir = RUNS_DIR / rid
     run_dir.mkdir(parents=True)
@@ -265,7 +276,7 @@ def start_run(label: str, mode: str, args: list[str], env: dict) -> str:
     )
     flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     subprocess.Popen(
-        [sys.executable, str(ROOT / "dashboard" / "job.py"), str(run_dir)],
+        [sys.executable, str(ROOT / "dashboard" / job_script), str(run_dir)],
         cwd=ROOT, creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         stdin=subprocess.DEVNULL, close_fds=True,
     )
@@ -473,7 +484,16 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_run, tab_reports, tab_catalog = st.tabs(["▶ Run tests", "📊 Reports", "📋 Test catalog"])
+SECURITY_MODULES = {
+    "payments": "Payments (RCM)",
+    "inbox": "Inbox",
+    "patient-intake": "Patient Intake Form",
+}
+
+
+tab_run, tab_security, tab_reports, tab_catalog = st.tabs(
+    ["▶ Run tests", "🔒 Security probes", "📊 Reports", "📋 Test catalog"]
+)
 
 # ----------------------------------------------------------------------------- run tab
 @st.fragment(run_every=3)
@@ -508,7 +528,7 @@ with tab_run:
     live_panel()
 
     if not active:
-        last = next(iter(list_runs()), None)
+        last = next((r for r in list_runs() if r.get("mode") != "security"), None)
         if last and last.get("summary"):
             s_ = last["summary"]
             with st.container(border=True):
@@ -615,12 +635,26 @@ with tab_run:
             if overrides:
                 shown = ", ".join(f"{k}={env[k]}" if k != "SDP_PASSWORD" else f"{k}=••••••" for k in overrides)
                 st.caption(f"Overriding for this run only: {shown}")
+        chain_security = False
         if mode == "full" and not invalid:
             st.caption("Full regression takes hours on Chromium. It keeps running if you close this page.")
+            effective_target_sensitive = target_is_sensitive(url_override)
+            chain_security = st.checkbox(
+                "Also run the security probes (Payments, Inbox, Patient Intake) after this finishes",
+                value=effective_target_sensitive,
+                disabled=not effective_target_sensitive,
+                help="The security probes tamper requests and only run against a dev/preview target "
+                     "(same rule as the Security probes tab). Pick a dev/preview target above to enable this.",
+            )
+            if not effective_target_sensitive:
+                st.caption("Target above is production - the security probes will be skipped "
+                           "(they only run against a dev/preview target).")
         missing_login = bool(url_override) and not (user_override and pass_override) and not creds_present()
         if st.button("▶ Start execution", type="primary", disabled=bool(active) or invalid or missing_login):
             label = {"smoke": "SDP Smoke Test Report", "sanity": "SDP Sanity Test Report",
                      "modules": "SDP Module Test Report", "full": "SDP Regression Test Report"}[mode]
+            if chain_security:
+                env["CHAIN_SECURITY_PROBES"] = "1"
             start_run(label, mode, args, env)
             st.rerun()
         if missing_login:
@@ -628,9 +662,153 @@ with tab_run:
         if active:
             st.caption("A run is already in progress. Wait for it to finish, or stop it above.")
 
+# ----------------------------------------------------------------------------- security probes tab
+SEV_BADGE = {"high": "🔴", "critical": "🔴", "medium": "🟠", "medium (inconclusive)": "🟡",
+             "medium (needs review)": "🟡", "low": "🟢"}
+
+
+def sev_badge(sev: str) -> str:
+    return SEV_BADGE.get(str(sev).lower(), "⚪")
+
+
+@st.fragment(run_every=3)
+def security_live_panel():
+    run = next((r for r in list_runs() if r.get("mode") == "security" and r.get("status") in ("running", "starting")), None)
+    if not run:
+        if st.session_state.pop("was_running_security", False):
+            st.rerun()
+        return
+    st.session_state["was_running_security"] = True
+    started = datetime.fromisoformat(run["started"])
+    with st.container(border=True):
+        chained = " (chained after full regression)" if run.get("chained_from") else ""
+        st.markdown(f"#### ⏳ Running: {run['label']}{chained}")
+        target = run.get("env", {}).get("SEC_BASE_URL") or run.get("env", {}).get("SDP_BASE_URL") or base_url()
+        st.caption(f"target `{target}` · started {started:%H:%M:%S} · {run.get('progress', 'starting...')} · "
+                   f"running for {fmt_dur((datetime.now() - started).total_seconds() * 1000)}")
+        log_path = run["dir"] / "log.txt"
+        tail = ""
+        if log_path.exists():
+            lines = log_path.read_text("utf-8", errors="replace").splitlines()
+            tail = "\n".join(lines[-25:])
+        with st.expander("Live log", expanded=False):
+            st.code(tail or "waiting for output...", language="text")
+        if st.button("⏹ Stop this run", type="secondary", key="stop_security"):
+            stop_run(run)
+            st.rerun()
+
+
+with tab_security:
+    st.markdown(
+        "Tamper-tests the signed API requests Payments (RCM), Inbox and Patient Intake Form make - "
+        "rewriting practice IDs and request bodies in flight to check whether the server enforces "
+        "access control independently of what the client sends, the same method as "
+        "`docs/security-report-round2-idor.md`. **Only runs against a dev/preview target** - the "
+        "scripts refuse production on their own, regardless of what's picked below."
+    )
+    active = active_run()
+    security_live_panel()
+
+    if not active:
+        last_sec = next((r for r in list_runs() if r.get("mode") == "security"), None)
+        if last_sec and last_sec.get("summary"):
+            s_ = last_sec["summary"]
+            with st.container(border=True):
+                st.markdown(f"**Last security run:** {last_sec['label']} · {last_sec['status']} · "
+                            f"{last_sec['started'].replace('T', ' ')}")
+                a, b, c = st.columns(3)
+                a.metric("Modules run", s_.get("modules_run", 0))
+                b.metric("Findings", s_.get("findings", 0))
+                c.metric("High / Critical", s_.get("high_or_critical", 0))
+                if s_.get("refused"):
+                    st.warning(f"{s_['refused']} module(s) refused to run - target was not a dev/preview host, "
+                               "or no login was available.", icon="⚠️")
+
+    with st.container(border=True):
+        sec_url_override, sec_user_override, sec_pass_override = target_picker(
+            key_prefix="sec", heading="### 0 · Which site to test",
+        )
+
+    with st.container(border=True):
+        st.markdown("### 1 · Which modules to probe")
+        sec_modules = st.multiselect(
+            "Modules", list(SECURITY_MODULES), default=list(SECURITY_MODULES),
+            format_func=lambda k: SECURITY_MODULES[k],
+        )
+        sec_invalid = not sec_modules
+
+    with st.container(border=True):
+        st.markdown("### 2 · Start")
+        sec_env: dict[str, str] = {}
+        if sec_url_override:
+            sec_env["SEC_BASE_URL"] = sec_url_override
+        if sec_user_override:
+            sec_env["SEC_USERNAME"] = sec_user_override
+        if sec_pass_override:
+            sec_env["SEC_PASSWORD"] = sec_pass_override
+        sec_not_dev = not target_is_sensitive(sec_url_override)
+        if sec_not_dev:
+            st.error(
+                "Target above is production (or not recognisably dev/preview). The security probes will "
+                "refuse to run (`requireDevHost()` in `scripts/security-probe-lib.mjs`) unless the target is "
+                "devsdp / a `preview-`/`.preview.` host. Pick a dev/preview target in step 0 to enable this.",
+                icon="🚫",
+            )
+        sec_missing_login = not (sec_user_override and sec_pass_override) and not creds_present()
+        if sec_modules:
+            with st.expander("Scripts that will run"):
+                st.code("\n".join(f"node scripts/security-probe-{m}.mjs" for m in sec_modules), language="bash")
+        if st.button("▶ Start security probes", type="primary",
+                     disabled=bool(active) or sec_invalid or sec_not_dev or sec_missing_login):
+            rid = datetime.now().strftime("%Y%m%d-%H%M%S") + "-security"
+            run_dir = RUNS_DIR / rid
+            run_dir.mkdir(parents=True)
+            write_meta(
+                run_dir, id=rid, label="Security Probes", mode="security", modules=sec_modules, env=sec_env,
+                status="starting", started=datetime.now().isoformat(timespec="seconds"),
+            )
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+            subprocess.Popen(
+                [sys.executable, str(ROOT / "dashboard" / "security_job.py"), str(run_dir)],
+                cwd=ROOT, creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL, close_fds=True,
+            )
+            st.rerun()
+        if sec_missing_login:
+            st.caption("No login available for this target - set a username/password above or in config/.env.")
+        if active:
+            st.caption("A run is already in progress. Wait for it to finish, or stop it above.")
+
+    finished_sec = [r for r in list_runs() if r.get("mode") == "security" and (r["dir"] / "findings.json").exists()]
+    if finished_sec:
+        st.divider()
+        st.markdown("### Findings from past security runs")
+        pick_sec = st.selectbox(
+            "Show findings for", finished_sec,
+            format_func=lambda r: f"{r['started'].replace('T', ' ')} - {r['label']} ({r['status']})",
+            key="sec_pick",
+        )
+        findings = json.loads((pick_sec["dir"] / "findings.json").read_text("utf-8"))
+        per_module = pick_sec.get("per_module", {})
+        if per_module:
+            cols = st.columns(len(per_module))
+            for col, (mod, info) in zip(cols, per_module.items()):
+                icon = {"done": "✅", "refused": "🚫", "error": "❌"}.get(info["status"], "⚪")
+                col.metric(info.get("label", mod), f"{icon} {info['status']}", f"{len(info.get('findings', []))} finding(s)")
+        if not findings:
+            st.success("No findings recorded in this run.")
+        else:
+            for f in findings:
+                with st.expander(f"{sev_badge(f.get('sev', ''))} [{f.get('sev', '?')}] {f.get('module', '')} - {f.get('title', '')}"):
+                    st.code(f.get("detail", "(no detail captured)"), language="text")
+        log_p = pick_sec["dir"] / "log.txt"
+        if log_p.exists():
+            with st.expander("Full log"):
+                st.code(log_p.read_text("utf-8", errors="replace"), language="text")
+
 # ----------------------------------------------------------------------------- reports tab
 with tab_reports:
-    runs = list_runs()
+    runs = [r for r in list_runs() if r.get("mode") != "security"]  # security runs have their own view in that tab
     if not runs:
         st.info("No runs yet. Start one from the **Run tests** tab.")
     else:
@@ -643,7 +821,7 @@ with tab_reports:
                 "Browser": next((a.split("=", 1)[1] for a in r.get("args", []) if a.startswith("--project=")), ""),
                 "Status": r["status"], "Passed": s.get("passed", ""), "Failed": s.get("failed", ""),
                 "Flaky": s.get("flaky", ""), "Skipped": s.get("skipped", ""),
-                "Duration": fmt_dur(s["duration_ms"]) if s else "",
+                "Duration": fmt_dur(s["duration_ms"]) if s.get("duration_ms") is not None else "",
             })
         st.dataframe(pd.DataFrame(hist), hide_index=True, use_container_width=True)
 

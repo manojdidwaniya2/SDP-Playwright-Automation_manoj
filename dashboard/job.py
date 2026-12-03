@@ -106,6 +106,27 @@ def main(run_dir_arg: str) -> int:
         summary=summary,
         report_ok=report_ok,
     )
+
+    # Full regression can optionally chain the security probes afterwards
+    # (dashboard "Also run the security probes..." checkbox). Only ever set
+    # when the dashboard already confirmed the target is a dev/preview host;
+    # security_job.py's own requireDevHost() check is the real enforcement.
+    if env.get("CHAIN_SECURITY_PROBES") == "1" and meta.get("status") != "stopped":
+        chained_dir = run_dir.parent / (run_dir.name + "-security")
+        chained_dir.mkdir(exist_ok=True)
+        chained_env = {k: v for k, v in meta.get("env", {}).items() if k != "CHAIN_SECURITY_PROBES"}
+        chained_meta = {
+            "id": chained_dir.name, "label": "Security Probes (chained after full regression)",
+            "mode": "security", "modules": ["payments", "inbox", "patient-intake"], "env": chained_env,
+            "status": "starting", "started": now(), "chained_from": meta.get("id"),
+        }
+        (chained_dir / "meta.json").write_text(json.dumps(chained_meta, indent=2), "utf-8")
+        subprocess.Popen(
+            [sys.executable, str(ROOT / "dashboard" / "security_job.py"), str(chained_dir)],
+            cwd=ROOT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, close_fds=True,
+        )
+
     return 0
 
 
