@@ -35,6 +35,22 @@ RUNS_DIR.mkdir(parents=True, exist_ok=True)
 EXCLUDED = {"login-lockout", "payments-rcm-bank-details", "payments-send"}
 SEND_SPEC = "tests/sdp/payments-send.spec.ts"
 
+# One dropdown entry per business module, each covering every spec file for
+# that module. A module not listed here falls back to its own file (see
+# nice()/available_specs()) so a newly added spec always shows up somewhere,
+# even before someone adds it to a group explicitly.
+MODULE_GROUPS: dict[str, list[str]] = {
+    "Patient Intake": [
+        "patient-intake", "patient-intake-flows", "patient-intake-mutations",
+        "patient-intake-appointments", "patient-intake-db",
+    ],
+    "Payments (RCM)": ["payments", "payments-db"],
+    "Pages, Tabs & API Smoke": ["pages-tabs-api"],
+    "Sidebar Pages (smoke)": ["sidebar-pages"],
+}
+# {spec stem: module display name}, built from MODULE_GROUPS.
+STEM_TO_MODULE = {stem: group for group, stems in MODULE_GROUPS.items() for stem in stems}
+
 MODES = {
     "smoke": ("Smoke", "Every page loads and every tab/API responds. Fastest check that the app is alive."),
     "sanity": ("Sanity", "A few key checks: login, AI Cockpit and Payments open. About a minute."),
@@ -67,22 +83,25 @@ st.markdown(
 
 # ----------------------------------------------------------------------------- helpers
 def nice(stem: str) -> str:
-    overrides = {"pages-tabs-api": "Pages, Tabs & API Smoke", "sidebar-pages": "Sidebar Pages (smoke)"}
-    if stem in overrides:
-        return overrides[stem]
+    """Display name for a spec file. Files that belong to a MODULE_GROUPS
+    group (e.g. every patient-intake-*.spec.ts) all return that group's name,
+    so the catalog's "Module" column lines up with the module dropdown."""
+    if stem in STEM_TO_MODULE:
+        return STEM_TO_MODULE[stem]
     out = " ".join(w[:1].upper() + w[1:] for w in stem.split("-"))
     for a, b in (("Ai", "AI"), ("Roi", "ROI"), ("Rcm", "RCM"), ("Db", "DB")):
         out = re.sub(rf"\b{a}\b", b, out)
     return out
 
 
-def available_specs() -> dict[str, str]:
-    """{friendly name: 'tests/sdp/<file>.spec.ts'} for specs offered in the UI."""
-    found = {}
+def available_specs() -> dict[str, list[str]]:
+    """{module display name: ['tests/sdp/<file>.spec.ts', ...]} - one dropdown
+    entry per module, covering every spec file that belongs to it."""
+    found: dict[str, list[str]] = {}
     for f in sorted(SPEC_DIR.glob("*.spec.ts")):
         stem = f.name.removesuffix(".spec.ts")
         if stem not in EXCLUDED:
-            found[nice(stem)] = f"tests/sdp/{f.name}"
+            found.setdefault(nice(stem), []).append(f"tests/sdp/{f.name}")
     return found
 
 
@@ -101,6 +120,53 @@ def creds_present() -> bool:
         return False
     text = env.read_text("utf-8", errors="ignore")
     return "SDP_USERNAME" in text and "SDP_PASSWORD" in text
+
+
+# Presets for the target picker. "Default (config/.env)" means don't override
+# anything - the run uses whatever is in config/.env, same as before this
+# feature existed. Any other preset overrides SDP_BASE_URL for that run only
+# (dotenv does not overwrite a variable the parent process already set, so
+# this wins over config/.env without editing that file).
+URL_PRESETS = {
+    "Default (config/.env)": "",
+    "Production (sdp.sikkasoft.com)": "https://sdp.sikkasoft.com/",
+    "Dev (devsdp.sikkasoft.com)": "https://devsdp.sikkasoft.com/",
+    "Custom / preview link...": "__custom__",
+}
+# Presets whose data is NOT the shared production demo practice - extra
+# confirmation is asked for before a run starts against one of these.
+SENSITIVE_URL_HINTS = ("devsdp.", "preview-", ".preview.")
+
+
+def target_picker() -> tuple[str, str, str]:
+    """Render the target/login picker. Returns (base_url_override, username_override, password_override);
+    each is '' to mean "use config/.env"."""
+    st.markdown("### 0 · Which site to test")
+    choice = st.selectbox("Target", list(URL_PRESETS), help="Defaults to whatever is in config/.env.")
+    url_override = URL_PRESETS[choice]
+    if url_override == "__custom__":
+        url_override = st.text_input(
+            "Custom base URL", placeholder="https://<name>.preview-sdp.sikkasoft.com/",
+            help="A preview/branch deployment link, or any other SDP URL.",
+        ).strip()
+    show_login = st.toggle("Use a different login for this run", value=False)
+    user_override = pass_override = ""
+    if show_login:
+        c1, c2 = st.columns(2)
+        user_override = c1.text_input("Username", key="target_user").strip()
+        pass_override = c2.text_input("Password", type="password", key="target_pass").strip()
+        st.caption("Used only for this run's process environment. Never written to config/.env or to any file.")
+
+    effective = url_override or base_url()
+    if any(h in effective.lower() for h in SENSITIVE_URL_HINTS):
+        st.warning(
+            f"Target is `{effective}` - not the shared production demo practice. "
+            "Only run this if you're authorized to test this environment.",
+            icon="⚠️",
+        )
+    else:
+        st.caption(f"Effective target: `{effective}`")
+    return url_override, user_override, pass_override
 
 
 def fmt_dur(ms: float) -> str:
@@ -161,10 +227,11 @@ def build_args(mode: str, modules: list[str], browser: str, retries: int, includ
     if mode in ("smoke", "sanity"):
         args = ["tests/sdp", "--grep", f"@{mode}"] + opts
     elif mode == "modules":
-        files = [specs[m] for m in modules] + ([SEND_SPEC] if include_send else [])
+        files = [f for m in modules for f in specs[m]] + ([SEND_SPEC] if include_send else [])
         args = files + opts
     else:  # full
-        args = list(specs.values()) + ([SEND_SPEC] if include_send else []) + opts
+        files = [f for fs in specs.values() for f in fs]
+        args = files + ([SEND_SPEC] if include_send else []) + opts
     env = {"RUN_PAYMENT_SEND": "1"} if include_send else {}
     return args, env
 
@@ -421,7 +488,8 @@ def live_panel():
     started = datetime.fromisoformat(run["started"])
     with st.container(border=True):
         st.markdown(f"#### ⏳ Running: {run['label']}")
-        st.caption(f"{browser_of(run)} · started {started:%H:%M:%S} · "
+        target = run.get("env", {}).get("SDP_BASE_URL") or base_url()
+        st.caption(f"{browser_of(run)} · target `{target}` · started {started:%H:%M:%S} · "
                    f"running for {fmt_dur((datetime.now() - started).total_seconds() * 1000)}")
         if total:
             st.progress(min(done / total, 1.0), text=f"about {min(done, total)} of {total} tests finished "
@@ -450,6 +518,10 @@ with tab_run:
                 c.metric("Flaky", s_["flaky"]); d.metric("Skipped", s_["skipped"])
                 st.caption("Open the **Reports** tab for every case, the web report and the PDF.")
 
+    # ---- Step 0: target
+    with st.container(border=True):
+        url_override, user_override, pass_override = target_picker()
+
     # ---- Step 1: choose
     with st.container(border=True):
         st.markdown("### 1 · What do you want to run?")
@@ -465,7 +537,7 @@ with tab_run:
             modules = st.multiselect("Modules", list(specs), placeholder="Choose one or more modules")
 
         include_send = False
-        if mode == "full" or (mode == "modules" and "Payments" in modules):
+        if mode == "full" or (mode == "modules" and "Payments (RCM)" in modules):
             include_send = st.checkbox("Also run the live payment send (Payments case 5)")
             if include_send:
                 st.warning(
@@ -530,16 +602,29 @@ with tab_run:
     with st.container(border=True):
         st.markdown("### 3 · Start")
         args, env = build_args(mode, modules, browser, retries, include_send) if not invalid else ([], {})
+        if url_override:
+            env["SDP_BASE_URL"] = url_override
+        if user_override:
+            env["SDP_USERNAME"] = user_override
+        if pass_override:
+            env["SDP_PASSWORD"] = pass_override
         if args:
             with st.expander("Command that will be run"):
                 st.code("npx playwright test " + " ".join(args), language="bash")
+            overrides = [k for k in ("SDP_BASE_URL", "SDP_USERNAME", "SDP_PASSWORD") if k in env]
+            if overrides:
+                shown = ", ".join(f"{k}={env[k]}" if k != "SDP_PASSWORD" else f"{k}=••••••" for k in overrides)
+                st.caption(f"Overriding for this run only: {shown}")
         if mode == "full" and not invalid:
             st.caption("Full regression takes hours on Chromium. It keeps running if you close this page.")
-        if st.button("▶ Start execution", type="primary", disabled=bool(active) or invalid):
+        missing_login = bool(url_override) and not (user_override and pass_override) and not creds_present()
+        if st.button("▶ Start execution", type="primary", disabled=bool(active) or invalid or missing_login):
             label = {"smoke": "SDP Smoke Test Report", "sanity": "SDP Sanity Test Report",
                      "modules": "SDP Module Test Report", "full": "SDP Regression Test Report"}[mode]
             start_run(label, mode, args, env)
             st.rerun()
+        if missing_login:
+            st.caption("No login available for this target - set a username/password above or in config/.env.")
         if active:
             st.caption("A run is already in progress. Wait for it to finish, or stop it above.")
 
