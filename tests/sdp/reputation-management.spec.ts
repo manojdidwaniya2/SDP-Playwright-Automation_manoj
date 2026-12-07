@@ -74,6 +74,12 @@ test.describe('Reputation Mgmt - authenticated views', () => {
   test.beforeEach(async ({ page }) => {
     rep = await loginAndOpenRepMgmt(page);
     await expect(rep.heading.first()).toBeVisible({ timeout: 20_000 });
+    // Reputation Management is a per-practice toggle. When it's off, the page shows
+    // only an upsell panel ("NOT TURNED ON YET" / "Turn On Reputation Management") -
+    // no tabs, KPIs, filters, charts, or Create Business button. That is an expected,
+    // practice-dependent state (confirmed, not a bug), so every test below that needs
+    // those elements skips cleanly instead of failing when the feature is gated off.
+    test.skip(await rep.isGatedOff(), 'Reputation Management is not turned on for this practice right now');
   });
 
   // --- Group B — Header ---

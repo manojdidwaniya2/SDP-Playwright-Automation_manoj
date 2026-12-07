@@ -26,6 +26,11 @@ export class ReputationManagementPage extends BasePage {
   readonly demoBadge: Locator;
   readonly aiCockpitButton: Locator;
 
+  /** Shown instead of the tabs/KPIs/charts when the feature is not enabled for this
+   * practice ("NOT TURNED ON YET" + "Turn On Reputation Management"). Expected,
+   * practice-dependent state, not a bug - tests should skip, not fail, when it's up. */
+  readonly notTurnedOnBadge: Locator;
+
   // Actions
   readonly createBusinessButton: Locator;
   readonly howItWorksButton: Locator;
@@ -71,6 +76,10 @@ export class ReputationManagementPage extends BasePage {
     this.subtitle = page.getByText(/Monitor, respond to, and analyze reviews/i);
     this.demoBadge = page.getByText('Demo', { exact: true }).first();
     this.aiCockpitButton = page.getByRole('button', { name: 'AI Cockpit' });
+    // Real DOM text is sentence case ("Not turned on yet"); it only displays in
+    // caps via CSS text-transform. Match case-insensitively so a CSS-only change
+    // doesn't break this again.
+    this.notTurnedOnBadge = page.getByText(/not turned on yet/i);
 
     this.createBusinessButton = page.getByRole('button', { name: /Create Business/i });
     this.howItWorksButton = page.getByRole('button', { name: /How it works/i });
@@ -104,6 +113,19 @@ export class ReputationManagementPage extends BasePage {
 
   async isLoaded(): Promise<boolean> {
     return await this.heading.first().isVisible().catch(() => false);
+  }
+
+  /** True when the practice has Reputation Management gated off ("NOT TURNED ON YET").
+   * In that state there are no tabs/KPIs/charts - only the upsell panel. Waits briefly
+   * for either the gated badge or a tab/KPI to appear (whichever loads first), rather
+   * than checking isVisible() instantly - the page's content below the heading loads
+   * via its own request and is not guaranteed up yet right after goto()/heading-visible. */
+  async isGatedOff(): Promise<boolean> {
+    await Promise.race([
+      this.notTurnedOnBadge.waitFor({ state: 'visible', timeout: 10_000 }),
+      this.dashboardTab.waitFor({ state: 'visible', timeout: 10_000 }),
+    ]).catch(() => {});
+    return await this.notTurnedOnBadge.isVisible().catch(() => false);
   }
 
   async openHowItWorks() {

@@ -63,6 +63,12 @@ const KNOWN_API_ISSUES: { match: RegExp; status: number; note: string }[] = [
     status: 400,
     note: 'Front-end bug: UI calls /v4/providers?limit=NaN, API rejects it ("limit parameter is invalid").',
   },
+  {
+    match: /GET api\.sikkasoft\.com\/v4\/reputation\/mapping/,
+    status: 400,
+    note: 'Reputation Management is not turned on for this practice (confirmed, expected). The Settings > '
+      + 'Reputation category still calls this endpoint and gets a 400, even though the feature is gated off.',
+  },
 ];
 
 function slug(s: string): string {
@@ -101,6 +107,26 @@ for (const def of PAGE_TABS) {
       }
       await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {});
       await page.waitForTimeout(2_000);
+
+      // Reputation Management is a per-practice toggle. When it's off, the page
+      // shows only an upsell panel ("NOT TURNED ON YET" / "Turn On Reputation
+      // Management") with none of its usual tabs - an expected, practice-dependent
+      // state (confirmed, not a bug), not a page/API problem. Skip this page's
+      // tab/API checks rather than report every tab as missing.
+      if (def.route === '/reputation-management') {
+        // Real DOM text is sentence case ("Not turned on yet"); only CSS displays it
+        // in caps, so match case-insensitively. The content below the heading loads
+        // via its own request, so wait briefly for the badge (or a real tab) to show
+        // up rather than checking isVisible() instantly right after page load.
+        const gatedBadge = page.getByText(/not turned on yet/i);
+        const firstRealTab = locate(page, def.tabs[0]);
+        await Promise.race([
+          gatedBadge.waitFor({ state: 'visible', timeout: 10_000 }),
+          firstRealTab.waitFor({ state: 'visible', timeout: 10_000 }),
+        ]).catch(() => {});
+        const gated = await gatedBadge.isVisible().catch(() => false);
+        test.skip(gated, 'Reputation Management is not turned on for this practice right now');
+      }
 
       // --- click every tab
       const missing: string[] = [];

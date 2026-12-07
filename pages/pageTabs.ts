@@ -121,18 +121,13 @@ export const PAGE_TABS: PageTabsDef[] = [
     tabs: [t('Monthly'), t('Weekly')],
   },
   {
+    // Redesigned (confirmed via a live CI/local run on 2026-12-07): the old 8-tab
+    // layout (Awaiting Patient/Done/Confirmed/Cancelled/Pending look like they
+    // belonged to a since-removed booking-requests sub-view) is gone. The page
+    // is now a 4-tab Dashboard/Analytics/Website/Booking layout.
     name: 'Website Builder',
     route: '/website-builder',
-    tabs: [
-      t(/^Analytics/),
-      t('Website'),
-      t('Dashboard'),
-      t('Awaiting Patient'),
-      t('Done'),
-      t('Confirmed'),
-      t('Cancelled'),
-      t('Pending'),
-    ],
+    tabs: [t('Dashboard'), t(/^Analytics/), t('Website'), t('Booking')],
   },
   {
     name: 'Settings',
