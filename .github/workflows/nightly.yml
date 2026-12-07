@@ -1,15 +1,28 @@
-name: SDP Nightly Regression
+name: SDP Smoke / Sanity
 
-# Scheduled regression run + emailed report.
+# Automated checks against the live SDP app, kept intentionally small and
+# read-only so they are safe to run unattended on a shared GitHub runner:
 #
-# Schedule: weekdays at 07:00 IST. GitHub cron is in UTC, and IST = UTC+5:30,
-# so 07:00 IST == 01:30 UTC. (1-5 = Mon-Fri.)
+#   - @smoke   runs on every push to main (fast - every page loads, tabs/API
+#               respond) and nightly on weekdays.
+#   - @sanity  runs nightly on weekdays (login + a couple of key pages).
 #
-# You can also trigger it manually from the Actions tab (workflow_dispatch),
-# optionally choosing the browser.
+# NOT run here on purpose (same reasoning as the dashboard's "Full regression"
+# target-picker guard): the full regression suite takes hours, includes
+# Patient Intake specs that create/delete real templates, and the Payments
+# live-send case (opt-in, real $1 charge) - none of that belongs on an
+# unattended schedule. Run those manually from the dashboard or
+# `npm run regression` when you actually want them.
+#
+# You can also trigger this manually from the Actions tab (workflow_dispatch),
+# choosing the browser and whether to include @sanity.
 
 on:
+  push:
+    branches: [main]
   schedule:
+    # 07:00 IST weekdays. GitHub cron is UTC; IST = UTC+5:30, so 07:00 IST
+    # == 01:30 UTC. (1-5 = Mon-Fri.)
     - cron: '30 1 * * 1-5'
   workflow_dispatch:
     inputs:
@@ -22,19 +35,24 @@ on:
           - chromium
           - firefox
           - webkit
+      include_sanity:
+        description: 'Also run @sanity'
+        required: false
+        default: true
+        type: boolean
 
 jobs:
-  regression:
+  smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Smoke + sanity together are minutes, not hours - this is a safety cap,
+    # not an expected duration.
+    timeout-minutes: 20
 
     env:
       CI: 'true'
-      # SDP app credentials (from repo secrets)
       SDP_USERNAME: ${{ secrets.SDP_USERNAME }}
       SDP_PASSWORD: ${{ secrets.SDP_PASSWORD }}
       SDP_BASE_URL: ${{ secrets.SDP_BASE_URL }}
-      # Email settings (from repo secrets / vars)
       MAIL_HOST: ${{ secrets.MAIL_HOST }}
       MAIL_PORT: ${{ secrets.MAIL_PORT }}
       MAIL_SECURE: ${{ secrets.MAIL_SECURE }}
@@ -42,9 +60,11 @@ jobs:
       MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
       MAIL_FROM: ${{ secrets.MAIL_FROM }}
       MAIL_TO: ${{ secrets.MAIL_TO }}
-      RUN_LABEL: 'Nightly'
-      # Which browser (manual runs can override; schedule uses chromium)
+      RUN_LABEL: ${{ github.event_name == 'schedule' && 'Nightly Smoke/Sanity' || github.event_name == 'push' && 'Push Smoke' || 'Manual Smoke/Sanity' }}
       PROJECT: ${{ github.event.inputs.project || 'chromium' }}
+      # On push, smoke only (fast feedback). On schedule/manual, smoke + sanity
+      # unless the manual trigger explicitly turned sanity off.
+      GREP_TAGS: ${{ (github.event_name == 'push' && '@smoke') || (github.event.inputs.include_sanity == 'false' && '@smoke') || '@smoke|@sanity' }}
 
     steps:
       - name: Checkout
@@ -62,19 +82,17 @@ jobs:
       - name: Install Playwright browser (${{ env.PROJECT }})
         run: npx playwright install --with-deps ${{ env.PROJECT }}
 
-      # Run the full SDP suite on one browser. The opt-in lockout spec is
-      # excluded (it would lock the account); it is skipped by default anyway.
-      - name: Run regression (${{ env.PROJECT }})
+      - name: Run ${{ env.GREP_TAGS }} (${{ env.PROJECT }})
         id: tests
         continue-on-error: true
         run: >
           npx playwright test tests/sdp
           --project=${{ env.PROJECT }}
           --workers=1
-          --grep-invert "Account Lockout"
+          --grep "${{ env.GREP_TAGS }}"
 
       - name: Email the report
-        if: always()
+        if: always() && env.MAIL_USER != ''
         run: node scripts/send-report.mjs
 
       - name: Upload HTML report artifact

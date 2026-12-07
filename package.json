@@ -1,7 +1,7 @@
 {
   "name": "sdp-playwright-automation",
   "version": "1.0.0",
-  "description": "Playwright MCP automation tests for SDP website",
+  "description": "Playwright Test automation suite for the SDP website",
   "scripts": {
     "test": "npx playwright test",
     "test:headed": "npx playwright test --headed",
@@ -30,8 +30,7 @@
     "playwright",
     "automation",
     "sdp",
-    "testing",
-    "mcp"
+    "testing"
   ],
   "author": "SDP QA Team",
   "license": "ISC",

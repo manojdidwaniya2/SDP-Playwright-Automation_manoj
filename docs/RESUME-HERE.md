@@ -30,7 +30,13 @@ Next step: `npx playwright test tests/sdp/pages-tabs-api.spec.ts --grep "Fee Opt
 AI Cockpit was redesigned (heading is now "Live Atlas"). Only the heading checks were fixed; most of `ai-cockpit.spec.ts` (driving modes, agents queue, extra services) still targets the old layout. `roi-report.spec.ts` also expects the removed Daily view.
 
 ## Not done
-- GitHub: no remote, so the nightly workflow (.github/workflows/nightly.yml) cannot run yet.
+- GitHub: remote is set up and the repo is pushed. `.github/workflows/nightly.yml` now runs
+  only @smoke (on every push to main) and @smoke + @sanity (nightly on weekdays, or manually from
+  the Actions tab). It deliberately does NOT run the full regression suite in CI (hours-long,
+  and some specs create/delete real data) - run that manually (`npm run regression` or the
+  dashboard) when you want it. Email reporting needs these GitHub repo secrets set first:
+  SDP_USERNAME, SDP_PASSWORD, SDP_BASE_URL, and (optional, for email) MAIL_HOST/MAIL_PORT/
+  MAIL_SECURE/MAIL_USER/MAIL_APP_PASSWORD/MAIL_FROM/MAIL_TO.
 - `payments-rcm-bank-details.spec.ts` targets the DEV host (devsdp.sikkasoft.com); it was not created by me and is excluded from my runs.
 - Per-module docs were deleted at your request; only the Payments docs remain.
 - Test rows left in `mobile_payment_request` (practice 4-1) by the live send need someone with write access to remove.
