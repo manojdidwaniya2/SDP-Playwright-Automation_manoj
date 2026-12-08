@@ -24,17 +24,12 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from pages.dashboard_page import DashboardPage
-from pages.login_page import LoginPage
 from pages.sidebar_pages import SIDEBAR_PAGES, SidebarPageDef
+from pages.test_helpers import login_and_ensure_practice
 
 
 def login(page: Page) -> None:
-    import os
-
-    login_page = LoginPage(page)
-    login_page.goto()
-    login_page.login(os.environ.get("SDP_USERNAME", ""), os.environ.get("SDP_PASSWORD", ""))
-    DashboardPage(page).dismiss_welcome_modal()
+    login_and_ensure_practice(page)
 
 
 def route_regex(route: str) -> re.Pattern:

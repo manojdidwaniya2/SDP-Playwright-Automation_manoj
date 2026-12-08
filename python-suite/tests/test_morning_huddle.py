@@ -20,14 +20,21 @@ Groups:
     H. Custom Date Picker
     I. Footer & Navigation
 
+FIXED since first conversion: test_b1 originally failed because the account's
+selected practice had been left on "5 - Alexander" by another session (the
+practice selector is a persistent account setting, not reset per login).
+login_and_open_huddle() now calls pages.test_helpers.login_and_ensure_practice(),
+which explicitly selects practice 4-2 (falling back to 4-1) right after
+login, so this passes regardless of what another suite/session left selected.
+
 KNOWN FAILURES (shared account/environment state, verified identical on the
 TypeScript original - NOT a Python conversion bug):
-    test_b1 - the account's currently SELECTED PRACTICE is "5 - Alexander",
-               not "4-2 - amazing dental - 3" (the practice selector is a
-               persistent account setting, not reset per login/test). Fails
-               the same way in tests/sdp/morning-huddle.spec.ts right now.
-    test_b2 - same root cause as b1: with "Alexander" selected, no "Safety
-               Ladder:" text renders on this page in its current layout.
+    test_b2 - re-verified AFTER fixing the practice selection above: with 4-2
+               correctly selected, this page's current layout simply has no
+               "Safety Ladder:" text anywhere (confirmed via the page's own
+               accessibility snapshot) - a real UI change, not a practice
+               mismatch. Needs the same investigation/fix as AI Cockpit's D1/
+               D3/D4 (also removed/renamed safety-ladder-related text).
     test_f5 - the "Total" row's accessible name now has extra text appended
                ("Total The total patient wise count does not match..."), so
                an EXACT role("cell", name="Total") match no longer finds it.
@@ -41,14 +48,11 @@ site after many logins in one session. Confirmed non-reproducing: the same
 """
 from __future__ import annotations
 
-import os
 import re
 
 import pytest
 from playwright.sync_api import Page, expect
 
-from pages.dashboard_page import DashboardPage
-from pages.login_page import LoginPage
 from pages.morning_huddle_page import (
     PATIENT_CARDS,
     PRODUCTION_CARDS,
@@ -56,19 +60,16 @@ from pages.morning_huddle_page import (
     RANGE_BUTTONS,
     MorningHuddlePage,
 )
+from pages.test_helpers import login_and_ensure_practice
 
 
 def login_and_open_huddle(page: Page) -> MorningHuddlePage:
-    login_page = LoginPage(page)
-    login_page.goto()
-    login_page.login(os.environ.get("SDP_USERNAME", ""), os.environ.get("SDP_PASSWORD", ""))
-
-    # A first-visit "Meet your new AI Cockpit" dialog can appear after login;
-    # dismiss it so navigation to the classic dashboard isn't blocked.
-    try:
-        DashboardPage(page).dismiss_welcome_modal()
-    except Exception:
-        pass
+    # Logs in, dismisses the first-visit "Meet your new AI Cockpit" dialog,
+    # and makes sure the account's SELECTED PRACTICE is 4-2 (falling back to
+    # 4-1) before continuing - the practice selector is a persistent account
+    # setting, so another suite/session can leave it on a different practice
+    # (confirmed cause of the b1/b2 failures noted below, before this fix).
+    login_and_ensure_practice(page)
 
     huddle = MorningHuddlePage(page)
     huddle.goto()

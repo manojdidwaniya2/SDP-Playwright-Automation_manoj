@@ -46,20 +46,20 @@ login slowness on the live site. Reproduces on isolated re-run as a pass.
 """
 from __future__ import annotations
 
-import os
 import re
 
 import pytest
 from playwright.sync_api import Page, expect
 
 from pages.ai_cockpit_page import DRIVING_MODES, SAFETY_RUNGS, TOP_NAV, AiCockpitPage
-from pages.login_page import LoginPage
+from pages.test_helpers import login_and_ensure_practice
 
 
 def login_and_open_cockpit(page: Page) -> AiCockpitPage:
-    login_page = LoginPage(page)
-    login_page.goto()
-    login_page.login(os.environ.get("SDP_USERNAME", ""), os.environ.get("SDP_PASSWORD", ""))
+    # Note: this logs in and dismisses the welcome modal BEFORE the practice
+    # check (login_and_ensure_practice does both), then the cockpit's own
+    # modal-dismissal logic below handles the AI-Cockpit-specific modals.
+    login_and_ensure_practice(page, dismiss_welcome=True)
 
     cockpit = AiCockpitPage(page)
     # Login lands on /ai-cockpit; ensure we're there and dismiss the
