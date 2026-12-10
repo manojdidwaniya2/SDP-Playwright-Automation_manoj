@@ -143,6 +143,27 @@ class PatientIntakePage(BasePage):
             "button", name="Close", exact=True
         )
 
+        # Search Patient - new-patient send view
+        self.search_patient_input: Locator = page.get_by_placeholder(
+            "Type patient name to search..."
+        )
+        self.new_patient_first_name: Locator = page.get_by_role(
+            "textbox", name="First name"
+        )
+        self.new_patient_last_name: Locator = page.get_by_role("textbox", name="Last name")
+        self.channel_email_checkbox: Locator = page.get_by_role("checkbox", name="Email")
+        self.channel_text_checkbox: Locator = page.get_by_role("checkbox", name="Text")
+        self.new_patient_email: Locator = page.get_by_placeholder("name@example.com")
+        self.new_patient_phone: Locator = page.get_by_placeholder("(555) 123-4567")
+        self.send_new_patient_button: Locator = page.get_by_role(
+            "button", name="Send Intake Form to New Patient"
+        )
+
+        # Filled-forms response ("View") modal
+        self.response_modal_download_button: Locator = page.get_by_role(
+            "button", name="Download PDF"
+        )
+
     def goto(self) -> None:
         """Navigate directly to the Patient Intake route and wait for the heading."""
         self.navigate(self.ROUTE)
@@ -413,3 +434,75 @@ class PatientIntakePage(BasePage):
             self.procedure_code_heading.wait_for(state="hidden", timeout=10_000)
         except Exception:
             pass
+
+    # ------------------------------------------------------------------
+    # Search Patient - typeahead + new-patient send view
+    # ------------------------------------------------------------------
+
+    def search_patient(self, query: str) -> None:
+        """Type a query into the Search Patient field. The field is readonly
+        until focused, so we click it first.
+        """
+        self.search_patient_input.click()
+        self.search_patient_input.fill(query)
+        self.page.wait_for_timeout(1_200)
+
+    def get_template_source(self, form_name: str) -> str | None:
+        """The Source label ("Custom" | "Default" | "Updated") for a
+        template row. Returns None if the row is not found.
+        """
+        row = self.template_row(form_name).first
+        if row.count() == 0:
+            return None
+        # Columns: Form Name | Category Range | Source | Status | ...
+        source = row.locator("td").nth(2)
+        text = source.text_content()
+        return text.strip() if text else None
+
+    def menu_has_item(self, label: str) -> bool:
+        """Whether the (vertical-dots) menu (assumed already open) currently
+        exposes a given item.
+        """
+        js = """(text) => Array.from(document.querySelectorAll('button')).some(
+            (b) => b.textContent?.trim() === text && b.offsetParent !== null
+        )"""
+        return self.page.evaluate(js, label)
+
+    def dismiss_row_menu(self) -> None:
+        """Close any open row (vertical-dots) menu by pressing Escape."""
+        try:
+            self.page.keyboard.press("Escape")
+        except Exception:
+            pass
+        self.page.wait_for_timeout(200)
+
+    # ------------------------------------------------------------------
+    # Filled-forms "View" response modal
+    # ------------------------------------------------------------------
+
+    def open_first_filled_form_view(self) -> bool:
+        """Open the "View" response modal for the first row of the
+        currently visible filled-forms table. Returns False when there are
+        no rows.
+        """
+        view_button = self.page.get_by_role("button", name="View", exact=True).first
+        try:
+            visible = view_button.is_visible()
+        except Exception:
+            visible = False
+        if not visible:
+            return False
+        view_button.click()
+        try:
+            self.response_modal_download_button.wait_for(state="visible", timeout=10_000)
+        except Exception:
+            pass
+        return True
+
+    def close_response_modal(self) -> None:
+        """Close the response modal via its x button."""
+        try:
+            self.page.get_by_role("button", name="\u00d7").first.click()
+        except Exception:
+            pass
+        self.page.wait_for_timeout(300)
