@@ -347,10 +347,19 @@ class PatientIntakePage(BasePage):
         """Add a field to the current builder page by its palette label
         (e.g. "Text", "Checkbox", "Signature").
         """
-        # Palette buttons render an icon + the label; match by the label
-        # text, anchored so e.g. an app header "Texts" button doesn't match
-        # an unanchored /Text/i first.
-        pattern = re.compile(rf"(^|\s){re.escape(label)}\s*$", re.IGNORECASE)
+        # Palette buttons render an icon GLYPH immediately concatenated to
+        # the label with NO separating whitespace (e.g. the "Text" button's
+        # real accessible name is literally "TText" - icon glyph "T" + the
+        # label "Text"), and the app header separately has an unrelated
+        # "Texts" button. The TS source's anchor `(^|\s)${label}\s*$`
+        # requires whitespace OR start-of-string immediately before the
+        # label, which never matches "TText" because of that glyph
+        # concatenation - confirmed live (the click silently lands on some
+        # other element instead, corrupting every caller that assumes a
+        # fresh field of the requested type was added). Anchoring on
+        # "label at the end of the string" alone still correctly excludes
+        # "Texts" (which has a trailing "s" after the label).
+        pattern = re.compile(rf"{re.escape(label)}\s*$", re.IGNORECASE)
         self.page.get_by_role("button", name=pattern).first.click()
         self.page.wait_for_timeout(300)
 
