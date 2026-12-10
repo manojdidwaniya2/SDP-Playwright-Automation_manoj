@@ -230,6 +230,79 @@ class PatientIntakePage(BasePage):
         except Exception:
             pass
 
+    def filter_by_date_range(self, from_date: str, to_date: str | None = None) -> None:
+        """Smart Agent: set the "Filter by Dates" range (MM/DD/YYYY) and
+        confirm. Opens the picker, types both dates into the From/To boxes,
+        presses Confirm.
+        """
+        to_date = to_date if to_date is not None else from_date
+        self.date_picker_button.click()
+        dialog_title = self.page.get_by_text("Filter by Dates", exact=True)
+        dialog_title.wait_for(state="visible", timeout=10_000)
+        boxes = self.page.locator("input").filter(
+            has_not=self.page.locator("[type=checkbox]")
+        )
+        date_boxes = []
+        n = boxes.count()
+        for i in range(n):
+            try:
+                v = boxes.nth(i).input_value()
+            except Exception:
+                v = ""
+            if re.match(r"^\d{2}/\d{2}/\d{4}$", v) and boxes.nth(i).is_visible():
+                date_boxes.append(boxes.nth(i))
+        if len(date_boxes) < 2:
+            raise RuntimeError("Date filter From/To boxes not found")
+        date_boxes[0].fill(from_date)
+        date_boxes[0].press("Tab")
+        date_boxes[1].fill(to_date)
+        date_boxes[1].press("Tab")
+        self.page.get_by_role("button", name="Confirm").click()
+        dialog_title.wait_for(state="hidden", timeout=10_000)
+        try:
+            self.page.wait_for_load_state("networkidle")
+        except Exception:
+            pass
+        self.page.wait_for_timeout(800)
+
+    def filter_by_preset(self, preset: str) -> None:
+        """Smart Agent: pick a quick preset in the date filter ("Today",
+        "Tomorrow", ...).
+        """
+        self.date_picker_button.click()
+        self.page.get_by_text("Filter by Dates", exact=True).wait_for(
+            state="visible", timeout=10_000
+        )
+        self.page.get_by_text(preset, exact=True).click()
+        confirm = self.page.get_by_role("button", name="Confirm")
+        try:
+            if confirm.is_visible():
+                confirm.click()
+        except Exception:
+            pass
+        try:
+            self.page.wait_for_load_state("networkidle")
+        except Exception:
+            pass
+        self.page.wait_for_timeout(800)
+
+    def read_appointment_rows(self) -> list[dict[str, str]]:
+        """Read the visible appointments table as dicts keyed by column
+        header ("Appt Date", "Patient Name", "Email", ...). Rows with fewer
+        cells than headers (empty-state messages) are ignored.
+        """
+        self.page.wait_for_timeout(500)
+        js = """() => {
+            const table = document.querySelector('table');
+            if (!table) return [];
+            const heads = Array.from(table.querySelectorAll('thead th')).map((h) => (h.textContent || '').trim());
+            return Array.from(table.querySelectorAll('tbody tr'))
+                .map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => (td.textContent || '').trim()))
+                .filter((cells) => cells.length >= heads.length)
+                .map((cells) => Object.fromEntries(heads.map((h, i) => [h, cells[i]]).filter(([h]) => h)));
+        }"""
+        return self.page.evaluate(js)
+
     def get_pagination_summary(self) -> str | None:
         """Read the pagination summary text from the Template Library (e.g.
         "Showing 1-20 of 27"). Returns None if not present.
