@@ -1,7 +1,6 @@
 """PatientIntakePage - page object for the SDP "Patient Intake" module.
 
-Python port of pages/PatientIntakePage.ts - READ-ONLY SUBSET matching
-tests/sdp/patient-intake.spec.ts.
+Python port of pages/PatientIntakePage.ts.
 
 Route: /intake-form-controller (reachable from the sidebar under
 "Communication" -> "Patient Intake").
@@ -13,16 +12,20 @@ The page is a single controller screen with:
  - per-tab panels (appointment tables, filled-form tables, search,
    template library)
 
-SAFETY: This page object intentionally ports only the READ-ONLY subset of
-PatientIntakePage.ts used by the read-only patient-intake.spec.ts suite. It
-does NOT port the template create/edit/delete flow, the builder, Configure
-Codes mutation helpers, the Search Patient "send new patient" flow, or the
-filled-forms "View"/Download modal helpers - those belong to
-patient-intake-mutations.spec.ts / patient-intake-flows.spec.ts /
-patient-intake-db.spec.ts, which are out of scope for this conversion
-(mutating and/or DB-backed, matching the project-wide rule that those stay
-unconverted). Every case here only navigates, switches tabs, reads UI
-state, and opens/closes a purely informational modal.
+Two flavours of interaction are modelled:
+ - READ-ONLY: navigation, tab switching, element presence, filters, search,
+   pagination, and informational modals (used by test_patient_intake.py).
+ - MUTATING (safe on a demo practice only): creating a form template via the
+   builder and deleting it again as cleanup (used by
+   test_patient_intake_mutations.py). These helpers are self-cleaning so
+   they never leave test artifacts behind.
+
+The "Configure Codes" (procedure-code mapping) dialog is treated as
+read-only even here, because those categories are shared across every
+practice in the customer account. The Search Patient "send new patient"
+flow and the filled-forms "View"/Download modal belong to
+patient-intake-flows.spec.ts / patient-intake-db.spec.ts (ported
+separately as needed).
 """
 from __future__ import annotations
 
@@ -94,6 +97,49 @@ class PatientIntakePage(BasePage):
             "heading", name=re.compile(r"Patient Intake \u2014 How to Use")
         )
         self.how_to_use_close_button: Locator = page.get_by_role(
+            "button", name="Close", exact=True
+        )
+
+        # Create-a-template flow
+        self.create_template_heading: Locator = page.get_by_role(
+            "heading", name="Create a New Template"
+        )
+        self.use_default_forms_button: Locator = page.get_by_role(
+            "button", name="Use our Default Forms"
+        )
+        self.build_my_own_button: Locator = page.get_by_role("button", name="Build my own")
+        # The Cancel button that belongs to the create panel (there can be
+        # others on the page, but the create panel Cancel is the only
+        # visible one while that panel is up).
+        self.create_panel_cancel_button: Locator = page.get_by_role("button", name="Cancel")
+
+        # "Create New Form" modal
+        self.create_form_heading: Locator = page.get_by_role("heading", name="Create New Form")
+        self.form_name_input: Locator = page.get_by_role("textbox", name="Form Name")
+        self.start_from_scratch_radio: Locator = page.get_by_role(
+            "radio", name="Start from scratch"
+        )
+        self.upload_pdf_radio: Locator = page.get_by_role("radio", name="Upload a PDF form")
+        self.create_form_continue_button: Locator = page.get_by_role(
+            "button", name="Continue"
+        )
+        self.create_form_cancel_button: Locator = page.get_by_role("button", name="Cancel")
+
+        # Builder footer + palette
+        self.builder_save_draft_button: Locator = page.get_by_role(
+            "button", name="Save as Draft"
+        )
+        self.builder_publish_button: Locator = page.get_by_role(
+            "button", name="Publish", exact=True
+        )
+        self.builder_cancel_button: Locator = page.get_by_role("button", name="Cancel")
+        self.add_field_heading: Locator = page.get_by_text(re.compile("Add Field to Page"))
+
+        # Configure Codes dialog
+        self.procedure_code_heading: Locator = page.get_by_role(
+            "heading", name="Procedure code mapping"
+        )
+        self.procedure_code_close_button: Locator = page.get_by_role(
             "button", name="Close", exact=True
         )
 
@@ -176,3 +222,194 @@ class PatientIntakePage(BasePage):
             text = summary.first.text_content()
             return text.strip() if text else None
         return None
+
+    # ------------------------------------------------------------------
+    # Template create / delete flow (safe on a demo practice)
+    # ------------------------------------------------------------------
+
+    def open_create_template_panel(self) -> None:
+        """From the Template Library, open the "Create a New Template" panel.
+        Assumes the Template Library tab is already active.
+        """
+        self.new_template_button.click()
+        self.create_template_heading.wait_for(state="visible", timeout=10_000)
+
+    def open_build_my_own_form(self) -> None:
+        """From the create panel, open the "Create New Form" modal ("Build my own")."""
+        self.build_my_own_button.click()
+        self.create_form_heading.wait_for(state="visible", timeout=10_000)
+
+    def set_form_name(self, name: str) -> None:
+        """Fill the form name in the "Create New Form" modal."""
+        self.form_name_input.click()
+        self.form_name_input.fill(name)
+
+    def continue_to_builder(self) -> None:
+        """Advance from the "Create New Form" modal into the builder."""
+        self.create_form_continue_button.click()
+        self.builder_save_draft_button.wait_for(state="visible", timeout=10_000)
+
+    def add_builder_field(self, label: str) -> None:
+        """Add a field to the current builder page by its palette label
+        (e.g. "Text", "Checkbox", "Signature").
+        """
+        # Palette buttons render an icon + the label; match by the label
+        # text, anchored so e.g. an app header "Texts" button doesn't match
+        # an unanchored /Text/i first.
+        pattern = re.compile(rf"(^|\s){re.escape(label)}\s*$", re.IGNORECASE)
+        self.page.get_by_role("button", name=pattern).first.click()
+        self.page.wait_for_timeout(300)
+
+    def set_first_field_label(self, label: str) -> None:
+        """Set the label of the first field in the builder."""
+        field = self.page.get_by_role("textbox", name="Field Label").first
+        field.click()
+        field.fill(label)
+
+    def save_as_draft(self) -> None:
+        """Save the current builder form as a draft. Returns once the builder
+        has closed and the Template Library table is back in view.
+        """
+        self.builder_save_draft_button.click()
+        # Builder closes and the Template Library table returns.
+        try:
+            self.new_template_button.wait_for(state="visible", timeout=15_000)
+        except Exception:
+            pass
+        self.page.wait_for_timeout(1_000)
+
+    def template_row(self, form_name: str) -> Locator:
+        """Locator for a Template Library row by its exact form name. Pass
+        an empty string to match any row.
+        """
+        if not form_name:
+            return self.page.locator("table tbody tr")
+        return self.page.locator(
+            "table tbody tr", has=self.page.get_by_role("cell", name=form_name, exact=True)
+        )
+
+    def has_template(self, form_name: str) -> bool:
+        """Whether a template with the given name is present in the current
+        table view.
+        """
+        return self.template_row(form_name).count() > 0
+
+    def filter_by_status(self, status: Literal["All", "Published", "Draft"]) -> None:
+        """Filter the Template Library table by status. Custom drafts created
+        by tests sort to the end of a long, paginated list, so filtering to
+        "Draft" surfaces them reliably regardless of page.
+        """
+        self.status_filter.select_option(label=status)
+        self.page.wait_for_timeout(800)
+
+    def open_row_menu(self, form_name: str) -> None:
+        """Open the (vertical-dots) actions menu for a given template row.
+
+        The row can sit near the bottom of a long table, so we scroll it
+        into view before clicking. The menu itself is an absolutely-
+        positioned popover that often renders past the bottom of the
+        viewport - callers should use click_menu_item() (JS-dispatched) to
+        click entries inside it.
+        """
+        row = self.template_row(form_name).first
+        row.scroll_into_view_if_needed()
+        kebab = row.get_by_role("button", name="\u22ee")
+
+        # The kebab button toggles the popover. Ensure it ends up OPEN
+        # regardless of its current state: click, and if no menu item is
+        # showing, click again.
+        def any_menu_item_visible() -> bool:
+            js = """() => ['Preview', 'Edit', 'Delete'].some((t) =>
+                Array.from(document.querySelectorAll('button')).some(
+                    (b) => b.textContent?.trim() === t && b.offsetParent !== null
+                )
+            )"""
+            return self.page.evaluate(js)
+
+        kebab.click()
+        self.page.wait_for_timeout(400)
+        if not any_menu_item_visible():
+            kebab.click()
+            self.page.wait_for_timeout(400)
+
+    def click_menu_item(self, label: str) -> None:
+        """Click a visible menu item by exact text. The kebab dropdown can
+        overflow the viewport bottom, which defeats Playwright's
+        actionability scroll, so we dispatch a native click on the visible
+        button instead.
+        """
+        wait_js = """(text) => Array.from(document.querySelectorAll('button')).some(
+            (b) => b.textContent?.trim() === text && b.offsetParent !== null
+        )"""
+        self.page.wait_for_function(wait_js, arg=label, timeout=10_000)
+        click_js = """(text) => {
+            const btn = Array.from(document.querySelectorAll('button')).find(
+                (b) => b.textContent?.trim() === text && b.offsetParent !== null
+            );
+            btn?.click();
+        }"""
+        self.page.evaluate(click_js, label)
+        self.page.wait_for_timeout(300)
+
+    def delete_template(self, form_name: str) -> None:
+        """Delete a template by name via the row (vertical-dots) menu,
+        confirming the dialog. Self-cleaning helper used to remove templates
+        created by tests.
+        """
+        self.open_row_menu(form_name)
+        self.click_menu_item("Delete")
+        # Confirmation dialog: "Are you sure you want to delete ...?"
+        confirm = self.page.get_by_role("button", name="Yes, Proceed")
+        confirm.wait_for(state="visible", timeout=10_000)
+        confirm.click()
+        self.page.wait_for_timeout(1_200)
+
+    def create_draft_template(self, form_name: str, field_label: str = "Full Name") -> None:
+        """Create a minimal draft template end-to-end (name + one text
+        field), then return. The caller is responsible for deleting it via
+        delete_template().
+        """
+        self.open_tab("Template Library")
+        self.open_create_template_panel()
+        self.open_build_my_own_form()
+        self.set_form_name(form_name)
+        self.continue_to_builder()
+        self.add_builder_field("Text")
+        self.set_first_field_label(field_label)
+        self.save_as_draft()
+        # Surface the new draft (drafts sort to the end of the full list)
+        # and wait for its row to actually render before returning, so
+        # callers don't race the client-side table update. Retry the
+        # filter/reload a couple of times if the table is slow to
+        # re-render.
+        row = self.template_row(form_name).first
+        for _ in range(3):
+            self.filter_by_status("Draft")
+            try:
+                row.wait_for(state="visible", timeout=12_000)
+                return
+            except Exception:
+                # Re-open the Template Library tab to force a fresh table
+                # render, then try the Draft filter again.
+                try:
+                    self.open_tab("Template Library")
+                except Exception:
+                    pass
+                self.page.wait_for_timeout(1_000)
+        # Final wait so the caller gets a clear error if it truly never appeared.
+        row.wait_for(state="visible", timeout=12_000)
+
+    # ------------------------------------------------------------------
+    # Configure Codes (read-only even on demo - shared across the account)
+    # ------------------------------------------------------------------
+
+    def open_configure_codes(self) -> None:
+        self.configure_codes_button.click()
+        self.procedure_code_heading.wait_for(state="visible", timeout=10_000)
+
+    def close_configure_codes(self) -> None:
+        self.procedure_code_close_button.first.click()
+        try:
+            self.procedure_code_heading.wait_for(state="hidden", timeout=10_000)
+        except Exception:
+            pass
